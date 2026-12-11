@@ -1,6 +1,6 @@
-[한국어](README.md) | **English**
-
 # ai-speedwagon
+
+[한국어](README.md) | **English**
 
 This repository documents how the Discord bot **Technical Speedwagon** (nicknames: 냥미네이터 / 스피드웨건) is put together today. It describes the **structure and how it works**, not the code.
 

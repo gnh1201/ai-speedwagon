@@ -1,6 +1,6 @@
-**한국어** | [English](safety.en.md)
-
 # Safety / 안전 장치
+
+**한국어** | [English](safety.en.md)
 
 ## 1. 정체를 말하지 않기 (identity guard)
 봇은 어떤 모델·제공사 위에서 도는지 말하지 않아요. 두 겹으로 막아요.

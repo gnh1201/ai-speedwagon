@@ -1,6 +1,6 @@
-[한국어](message-flow.md) | **English**
-
 # Message flow
+
+[한국어](message-flow.md) | **English**
 
 ## 1. Signals (relay)
 

@@ -1,6 +1,6 @@
-[한국어](knowledge-and-research.md) | **English**
-
 # Knowledge and research
+
+[한국어](knowledge-and-research.md) | **English**
 
 ## Knowledge notes
 

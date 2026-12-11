@@ -1,6 +1,6 @@
-[한국어](architecture.md) | **English**
-
 # Architecture / Components
+
+[한국어](architecture.md) | **English**
 
 ## Overview
 

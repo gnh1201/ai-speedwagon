@@ -1,6 +1,6 @@
-[한국어](safety.md) | **English**
-
 # Safety
+
+[한국어](safety.md) | **English**
 
 ## 1. Not revealing its identity (identity guard)
 The bot never says which model or provider it runs on. This is enforced in two layers.

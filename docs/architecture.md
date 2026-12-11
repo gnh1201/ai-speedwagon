@@ -1,6 +1,6 @@
-**한국어** | [English](architecture.en.md)
-
 # Architecture / 구성 요소
+
+**한국어** | [English](architecture.en.md)
 
 ## 개요
 

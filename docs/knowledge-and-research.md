@@ -1,6 +1,6 @@
-**한국어** | [English](knowledge-and-research.en.md)
-
 # Knowledge and research / 지식과 리서치
+
+**한국어** | [English](knowledge-and-research.en.md)
 
 ## 지식 노트 / Notes
 

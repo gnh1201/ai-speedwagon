@@ -1,6 +1,6 @@
-**한국어** | [English](README.en.md)
-
 # ai-speedwagon
+
+**한국어** | [English](README.en.md)
 
 디스코드 봇 **Technical Speedwagon** (닉네임 냥미네이터 / 스피드웨건)의 현재 구성을 정리한 문서 저장소예요.
 Documentation of how the Technical Speedwagon Discord bot is put together today. 코드가 아니라 **구조와 동작 원리** 문서예요.
