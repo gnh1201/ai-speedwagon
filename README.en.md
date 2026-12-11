@@ -37,7 +37,7 @@ flowchart LR
   A --> P
   Q --> RR[Research routine<br/>agent system]
   S[Signal-based research wake] --> RR
-  H[90-minute research refresh routine] --> K
+  H[5-minute research refresh routine] --> K
   RR --> K[(knowledge/ notes)]
   K --> G
   RR -->|research-done| R
