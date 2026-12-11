@@ -38,7 +38,7 @@ flowchart LR
   A --> P
   Q --> RR[리서치 루틴<br/>에이전트 시스템]
   S[신호 기반 리서치 웨이크] --> RR
-  H[5분 주기 리서치 갱신 루틴] --> K
+  H[15분 주기 리서치 갱신 루틴] --> K
   RR --> K[(knowledge/ 노트)]
   K --> G
   RR -->|research-done| R

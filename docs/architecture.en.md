@@ -65,7 +65,7 @@ Routines are automated tasks run by the agent system. This bot has three.
 
 1. **Answer routine** — woken by the relay webhook. It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
 2. **Signal-based research routine** — woken by webhook only when there is a signal worth researching. It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
-3. **5-minute research refresh routine** — runs every 5 minutes. It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
+3. **15-minute research refresh routine** — runs every 15 minutes. It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
 
 The routines coordinate with relay **only through files** (the queue file belongs to relay; the routine appends to the completion file). Neither needs to know the other's internals.
 
