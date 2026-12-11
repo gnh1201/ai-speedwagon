@@ -47,7 +47,7 @@ stateDiagram-v2
 4. **리서치.** 루틴이 조사해 노트를 쓰고 `research-done.jsonl`에 `{id, status: done|failed, note_path, done_at}` 한 줄을 추가해요(같은 id는 마지막 줄이 유효). 루틴은 대기열 파일을 읽기만 해요.
 5. **후속 답변.** relay가 완료를 감지하면 그 **노트 하나**로 검색 범위를 제한해 Gemma 4 12B IT로 답을 쓰고(같은 규칙·의도·judge), **원래 질문에 답장**으로 올려요. 맥락은 그 시점의 최신 대화를 다시 가져와서 써요.
 6. **실패 처리.** 리서치 실패, 노트 없음, judge FAIL, 게시 실패, 2시간 타임아웃이면 답변 루틴에 FORWARD해요(최대 3회 재시도).
-7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(Gemma 4 12B IT가 70~90초 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요.
+7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(Gemma 4 12B IT가 70~90초 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요. 답장이 아닌 멘션만 있는 메시지가 앞 질문을 넘겨받아 대기열에 들어간 경우(bak47)에는, 그 앞 질문에 봇이 단 답도 "이미 답함"으로 봐요.
 
 ## 설정 (비밀 아님)
 `research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`.

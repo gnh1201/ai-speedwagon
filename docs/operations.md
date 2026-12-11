@@ -28,7 +28,8 @@ tail -f relay.log
 | `relay.log` (순환), `relay.stdout`, `watchdog.log` | 프로세스 로그. 서버 식별자와 이름이 줄에 찍힘 |
 | `gate-log.jsonl` | 판단 한 건당 한 줄: kind, 결정, 이유, 라벨, `work_type`(라벨·출처·시간), `notes`(파일·점수·의도·judge), `reply_ref`, `effective_text`, 서버 |
 | `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered 등 |
-| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단, 브리프 기록 |
+| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단(모델 실패 시 RULE_YES/RULE_NO), 브리프 기록 |
+| `interject-log.jsonl` | 끼어들기 판단 한 건당 한 줄: P(INTERJECT), 결정, 규칙이었다면의 결정, 대체 이유, 지연 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
 | 로컬 모델 로그 | 모델 서버별 로그와 keepalive 로그 |
 
@@ -47,6 +48,10 @@ tail -f relay.log
 | `reply_target_test42.py`, `identity_guard_test42.py` | 답장 대상 해석, 정체성 가드 |
 | `guild_test43.py` | 다중 서버 규칙 |
 | `mention_reply_test45.py` | 멘션만 있는 답장, 이중 답변 방지 |
+| `name_call_fallback_test46.py` | 이름 호출 모델 실패 시 규칙 판단 (모델 모의) |
+| `interject_test47.py` | 끼어들기 판단(모의 모델), 대체 경로, 정체성 가드, 속도 제한, relay 쪽 이름 호출 시간 초과 |
+| `interject_replay47.py` | 평가용 176개를 실제 코드 경로와 FrogNano-4B-2609로 다시 돌림 |
+| `mention_prev_test47.py` | 질문 뒤 따로 보낸 멘션 (실제 사례 메시지, 읽기 전용), 웨이크 합치기 |
 | `test_direct.py` | 직접 호출 경로 (오프라인) |
 
 작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
@@ -68,6 +73,9 @@ tail -f relay.log
 | `reply_target_context`, `identity_guard` | 답장 대상 해석 / 정체성 라우팅 (출력 가드는 유지) |
 | `mention_only_reply_target`, `research_followup_skip_answered` | 멘션만 있는 답장 해석 / 후속 답변 중복 방지 |
 | `name_call`, `wake_brief`, `research_wake` | 이름 호출 / 브리프 / 리서치 웨이크 |
+| `name_call_rule_fallback` | 이름 호출 모델이 실패하면 규칙으로 판단 (끄면 "부르지 않음"으로 처리) |
+| `interject_model` | 끼어들기를 FrogNano-4B-2609가 판단 (끄면 예전 정규식 빠른 경로). `interject_threshold`(0.7)로 기준값 조절 |
+| `mention_only_prev_message` | 답장이 아닌 멘션만 있는 메시지가 바로 앞 질문을 넘겨받음 + 웨이크 합치기 |
 | `allowed_guilds` | 메인 서버만 허용하는 목록으로 바꾸면 단일 서버 동작 |
 
 Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료해요. 그 사이 노트 답변·잡담 답변은 FORWARD로 가요.
@@ -90,13 +98,17 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak42 | 답장 대상을 질문으로 사용, 정체성 가드와 출력 가드 |
 | bak43 | 여러 서버 허용(직접 호출·답장만), 서버 식별 로깅 |
 | bak44 | FrogNano-4B-2609가 작업 유형(WORK/RESEARCH) 판단 + 강한 규칙 |
-| bak45 | **최근:** 멘션만 있는 답장은 답장 대상을 질문으로 / 리서치 후 후속 답변 중복 방지 (적용·검증 진행 중일 수 있어요) |
+| bak45 | 멘션만 있는 답장은 답장 대상을 질문으로 / 이미 답했으면 리서치 후속 답변과 넘기기를 건너뜀 |
+| bak46 | 이름 호출 모델이 실패하면 규칙으로 판단 |
+| bak47 | **최근:** 끼어들기를 FrogNano-4B-2609가 판단 / relay 쪽 이름 호출 시간 초과도 규칙으로 판단 / 질문 뒤 따로 보낸 멘션은 앞 질문으로 한 번만 답함 |
 
-### 최근 변경 설명 (bak45)
-한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변 전에 봇이 이미 답했는지 확인해 건너뛰어요.
+### 최근 변경 설명 (bak45–bak47)
+한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
 
-### 평가 중인 것
-끼어들기(능동 발언) 판단을 규칙에서 FrogNano-4B-2609로 옮기는 안을 실제 대화 데이터로 비교 평가하는 중이에요. 아직 적용되지 않았어요.
+- **bak46:** 이름 호출 판단 모델이 시간 초과·오류·바쁨이면 메시지를 버리지 않고 규칙으로 판단해요. 이름으로 시작하거나 짧게 부르는 말("냥미네이터 손")은 호출, 이름을 언급만 한 말("냥미네이터가 어제 그랬잖아")은 호출이 아니에요.
+- **bak47 A:** relay가 이름 호출 판단 전체에 주는 시간(20초)이 먼저 끝나거나 오류가 나도 같은 규칙으로 판단해요. 모델 쪽 시간(차례 대기 4초 + 요청 10초)이 relay 쪽 시간 안에 들어가도록 맞췄어요.
+- **bak47 B:** 끼어들기는 FrogNano-4B-2609가 판단해요([message-flow](message-flow.md#끼어들기-판단-frognano-4b-2609)). 모델이 실패하면 예전 규칙으로 판단해요.
+- **bak47 C:** 질문을 올리고 멘션만 따로 보내면 앞 질문을 질문으로 삼고, 질문 쪽 웨이크와 합쳐 한 번만 답해요.
 
 ## 알려진 한계
 - 박스 부하가 높으면 노트 답변이 70~90초까지 걸려요.

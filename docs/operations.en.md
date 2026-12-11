@@ -28,7 +28,8 @@ Every 30 seconds: check the relay process + if the `heartbeat` file is older tha
 | `relay.log` (rotated), `relay.stdout`, `watchdog.log` | Process logs. Server identifiers and names are printed on the lines |
 | `gate-log.jsonl` | One line per decision: kind, decision, reason, label, `work_type` (label, source, time), `notes` (file, score, intent, judge), `reply_ref`, `effective_text`, server |
 | `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered, etc. |
-| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | Research wake decisions, name-call decisions, brief records |
+| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | Research wake decisions, name-call decisions (RULE_YES/RULE_NO when the model fails), brief records |
+| `interject-log.jsonl` | One line per interjection decision: P(INTERJECT), decision, what the rules would have done, fallback reason, latency |
 | `usage_notice.log`, `keepawake.log` | Notice script, device suspension detection |
 | Local model logs | Per-model-server logs and keepalive logs |
 
@@ -47,6 +48,10 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `reply_target_test42.py`, `identity_guard_test42.py` | Reply-target resolution, identity guard |
 | `guild_test43.py` | Multi-server rules |
 | `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
+| `name_call_fallback_test46.py` | Rule decision when the name-call model fails (model mocked) |
+| `interject_test47.py` | Interjection decision (mocked model), fallback, identity guard, rate limits, relay-side name-call timeout |
+| `interject_replay47.py` | The 176 held-out messages replayed through the live code path with FrogNano-4B-2609 |
+| `mention_prev_test47.py` | A separate mention after a question (real incident messages, read-only), coalescing wakes |
 | `test_direct.py` | Direct-call path (offline) |
 
 The work type evaluation uses a dataset of real messages labeled by a human (rule-based: 78% → work type model + strong rules: 96%, 127 cases in total. Real work requests wrongly sent to research: 9 → 1 out of 44).
@@ -68,6 +73,9 @@ There are two ways.
 | `reply_target_context`, `identity_guard` | Reply-target resolution / identity routing (the output guard stays) |
 | `mention_only_reply_target`, `research_followup_skip_answered` | Mention-only reply resolution / follow-up duplicate prevention |
 | `name_call`, `wake_brief`, `research_wake` | Name calls / brief / research wake |
+| `name_call_rule_fallback` | Rules decide when the name-call model fails (off: treated as "not a call") |
+| `interject_model` | FrogNano-4B-2609 decides interjections (off: the old regex fast paths). `interject_threshold` (0.7) sets the threshold |
+| `mention_only_prev_message` | A mention-only message that is not a reply takes over the question just before it + coalescing wakes |
 | `allowed_guilds` | Change to a list allowing only the main server for single-server behavior |
 
 Disabling the Gemma 4 12B IT server: create the marker file and stop the server on 8092. Meanwhile, note answers and small-talk answers go to FORWARD.
@@ -90,13 +98,17 @@ Features were added in `bakNN` units at the owner's request.
 | bak42 | Use the reply target as the question; identity guard and output guard |
 | bak43 | Multiple servers allowed (direct calls and replies only), server identification in logs |
 | bak44 | FrogNano-4B-2609 decides the work type (WORK/RESEARCH) + strong rules |
-| bak45 | **Recent:** mention-only replies use the reply target as the question / prevent duplicate follow-up answers after research (may still be in the process of being applied and verified) |
+| bak45 | Mention-only replies use the reply target as the question / research follow-up and hand-off skipped if already answered |
+| bak46 | Rules decide when the name-call model fails |
+| bak47 | **Recent:** FrogNano-4B-2609 decides interjections / rules also decide when relay's own name-call limit runs out / a separate mention after a question answers that question once |
 
-### Recent change (bak45)
-When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer, the bot checks whether it already answered and skips if so.
+### Recent changes (bak45–bak47)
+When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
 
-### Under evaluation
-Moving the interjection (active remark) decision from rules to FrogNano-4B-2609 is being compared and evaluated on real conversation data. It has not been applied yet.
+- **bak46:** if the name-call model times out, errors or is busy, the message is no longer dropped; rules decide. A message that starts with the name or briefly calls it ("냥미네이터 손") is a call; one that only mentions the name ("냥미네이터가 어제 그랬잖아", "Nyaminator said that yesterday") is not.
+- **bak47 A:** the same rules decide when relay's own limit for the whole name-call check (20 seconds) runs out first or the check errors. The model-side time (4-second turn wait + 10-second request) now fits inside relay's limit.
+- **bak47 B:** FrogNano-4B-2609 decides interjections ([message-flow](message-flow.en.md#interjection-decision-frognano-4b-2609)). If the model fails, the old rules decide.
+- **bak47 C:** when someone posts a question and then a separate mention-only message, the earlier message becomes the question and is coalesced with the question's own wake, so the bot answers once.
 
 ## Known limitations
 - Under high box load, note answers can take 70–90 seconds.

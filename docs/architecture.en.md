@@ -11,7 +11,8 @@ discord-relay/                  # project layout (relative paths)
 ├─ kb.py / kb_answer.py         # note retrieval (BM25) / note-based answer generation and review
 ├─ research_gate.py             # research wake decisions and POST
 ├─ research_queue.py            # research queue and follow-up answer tick
-├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO)
+├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
+├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ prefilter.py                 # regexes for technical signals
 ├─ reply.py                     # post replies (duplicate and cooldown protection)
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
@@ -47,7 +48,7 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 | Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, judge. Lowered priority with `nice` |
 
 - Both bind to localhost only. Context 4096, `--parallel 1`, and a small prompt cache limit to prevent memory blowups.
-- FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow.
+- FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow. The interjection decision waits only 2 seconds for its turn and falls back to rules otherwise, so it never holds up name calls or direct calls.
 - If Gemma 4 12B IT is down or busy (wait limit exceeded), the answer is not handed to FrogNano-4B-2609 instead; it goes to the agent.
 - Disabling Gemma 4 12B IT: when a marker file exists, the start script doesn't launch the server.
 - The watchdog keeps each server alive by calling its `run-*.sh` every 30 seconds.
@@ -90,6 +91,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `research-done.jsonl` | research routine (append only) | item completion/failure records |
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | event logs |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | name-call decisions, wake brief records |
+| `interject-log.jsonl` | relay | interjection decisions (probability, decision, rule comparison, fallback reason) |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
 | `knowledge/**` | research routine | notes, index, research log, read positions |

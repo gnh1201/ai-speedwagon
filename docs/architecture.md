@@ -11,7 +11,8 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ kb.py / kb_answer.py         # 노트 검색(BM25) / 노트 기반 답변 생성·검수
 ├─ research_gate.py             # 리서치 웨이크 판단과 POST
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
-├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO)
+├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
+├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ prefilter.py                 # 기술 신호 정규식
 ├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
@@ -47,7 +48,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 | Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, judge. `nice`로 우선순위를 낮춤 |
 
 - 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, 프롬프트 캐시를 작게 제한해서 메모리 폭주를 막아요.
-- FrogNano-4B-2609 호출은 `_llm_lock`, Gemma 4 12B IT 호출은 별도의 `_answer_lock`을 써요. 그래서 Gemma 4 12B IT가 느려도 이름 호출 판단은 기다리지 않아요.
+- FrogNano-4B-2609 호출은 `_llm_lock`, Gemma 4 12B IT 호출은 별도의 `_answer_lock`을 써요. 끼어들기 판단은 차례를 2초만 기다리고, 못 받으면 규칙으로 판단해서 이름 호출과 직접 호출을 막지 않아요. 그래서 Gemma 4 12B IT가 느려도 이름 호출 판단은 기다리지 않아요.
 - Gemma 4 12B IT가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano-4B-2609에 대신 시키지 않고 에이전트에게 넘겨요.
 - Gemma 4 12B IT 끄기: 표식 파일을 만들면 기동 스크립트가 서버를 띄우지 않아요.
 - 각 서버는 워치독이 30초마다 `run-*.sh`를 호출해서 살아 있게 해요.
@@ -90,6 +91,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 | `research-done.jsonl` | 리서치 루틴 (추가만) | 항목 완료/실패 기록 |
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
+| `interject-log.jsonl` | relay | 끼어들기 판단 (확률, 결정, 규칙 비교, 대체 이유) |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
 | `knowledge/**` | 리서치 루틴 | 노트, 목차, 리서치 로그, 커서 |

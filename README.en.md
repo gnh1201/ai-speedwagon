@@ -11,7 +11,7 @@ The core idea is **separation of roles**.
 
 | Role | Handled by | What it does |
 |---|---|---|
-| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH), name calls, whether research is needed |
+| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH), name calls, interjection decisions, whether research is needed |
 | Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers based on notes, greeting and small-talk replies, answer review (judge) |
 | Work and research | **Agent system** built on a frontier model (routines) | Tasks that need tools, PRs that modify repos, web research, writing knowledge notes |
 

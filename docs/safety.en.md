@@ -30,6 +30,8 @@ The bot never says which model or provider it runs on. This is enforced in two l
 - Local answers: per-channel hourly cap (`local_rate_per_hour`); name calls: 5 per user per 10 minutes.
 - Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
 - `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).
+- FrogNano-4B-2609 decides whether to interject, but questions about the bot's identity are never sent to it and get no interjection (the identity guard comes first). The per-channel hourly limit and a 15-second gap after the bot's posts also apply.
+- When a question and a mention are sent separately, relay coalesces the two wakes so only one answer goes out.
 
 ## 6. Forward on failure (fail-open / forward)
 Gate errors, model errors, timeouts, lock wait exceeded, Gemma 4 12B IT down, judge FAIL, unclear intent, unclear decisions → **FORWARD**. If the local model can't do it, the agent does. The small model never produces an answer in its place. If even the agent doesn't respond, `usage_notice.py` only posts "지금은 응답할 수 없는 상태예요." ("I can't respond right now.") and doesn't mention the reason, limits or return time.

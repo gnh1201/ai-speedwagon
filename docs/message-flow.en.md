@@ -9,18 +9,29 @@ When relay receives a message, it detects signals in the order below. The signal
 | Signal | When | Handling |
 |---|---|---|
 | **direct** | The bot is mentioned, or someone replies to a bot message | Immediately, without batching. Works in every allowed server. Explicit mentions and replies are exempt from rate limits |
-| **called-by-name** | The bot is called by name without a mention (e.g. its nickname) | FrogNano-4B-2609 decides YES/NO whether the bot is being addressed or merely talked about. NO on failure or when busy. Same path as direct. Limited to 5 per user per 10 minutes |
+| **called-by-name** | The bot is called by name without a mention (e.g. its nickname) | FrogNano-4B-2609 decides YES/NO whether the bot is being addressed or merely talked about. If the model fails, times out or is busy, **rules decide** (a message that starts with the name or briefly calls it is a call; "냥미네이터가 …"-style mentions are not). The same rules apply when relay's own 20-second limit runs out first. Same path as direct. Limited to 5 per user per 10 minutes |
 | **bot-followup** | Someone the bot just answered continues without a mention (about a 10-minute window) | Processed immediately |
-| **answer-like** | A message that looks like an answer to someone else's question is posted right after a bot message | Processed immediately |
-| **tech-question** | Question/request + technical signal | Processed immediately, with a per-channel hourly limit |
-| **tech-statement** | A statement of 12+ characters with a technical signal (mentions of leaks or hacking count even if short) | Processed immediately |
 | **repo-request** | A request to modify / open a PR on a named repo | Processed immediately (main community server only) |
-| **career-concern** | Career concerns | Processed immediately |
+| **interject** | A message that doesn't call the bot, where FrogNano-4B-2609 judges that a reply from the bot would clearly help | Processed immediately. See "Interjection decision" below |
+| answer-like · tech-question · tech-statement · career-concern | The old regex fast paths | Now used only as the **fallback for the interjection decision** (model error, timeout or busy) |
 | **flush** | Batch of ordinary conversation (90 s of quiet / 15 messages / 5 minutes) | Sent to gate together with a list of signals (technical, image, amounts, etc.) |
 | **quiet-after-active** | Several people were talking actively, then it went quiet for about 7 minutes | Once per channel per hour; skipped at night and if the bot spoke recently |
 | **no-response-followup** | No reaction for more than 3 minutes to a substantive technical remark by the bot | Skipped if the remark was short or already repeated |
 
 The `image` signal is added to the batch signals when a message has an image attached.
+
+### Interjection decision (FrogNano-4B-2609)
+Whether the bot speaks first on a message that doesn't call it (watched channels of the main server) is decided by one FrogNano-4B-2609 call.
+1. Messages with only laughter or emoji, or that are too short, don't reach the model.
+2. **The identity guard comes first.** The model tends to jump in on questions about the bot's identity, such as "쟤 무슨 모델 기반이에요?" ("what model is that bot based on?"), so those questions are not sent to the model and get no interjection.
+3. The per-channel hourly limit and a 15-second gap after the bot's last post apply.
+4. FrogNano-4B-2609 looks at the target message alone, without conversation context, and outputs one of `INTERJECT | RESEARCH_ONLY | SKIP`. The prompt holds the criteria and 10 examples (taken only from the tuning split of the evaluation). The bot interjects only when P(INTERJECT), computed from the first-token probabilities, is at or above the threshold (`interject_threshold`, currently 0.7).
+5. On model error, timeout or busy (no turn within 2 seconds), the old regex rules decide.
+6. Every decision is logged to `interject-log.jsonl` with the probability, the decision, what the rules would have done, and any fallback reason.
+
+Direct mentions, name calls, bot-followup, repo-request, cooldowns, the "already answered" check, spam checks and research signal collection are unchanged. RESEARCH_ONLY gets no reply; research signals stay with the existing research decision.
+
+Evaluation (176 real messages from the past week, held out for testing): the old rules interjected 89 times, 73 of them wrongly, and missed 5. FrogNano-4B-2609 (with examples, no context) interjected 26 times, 10 wrongly, and missed 5. Adding conversation context did not help. A replay through the live code path changed the output on a few borderline messages, so the threshold is 0.7 (18 interjections, 4 wrong, 7 missed). One decision takes about 0.7 seconds (median).
 
 ### Limits on the relay side
 - Ordinary wakes: once per channel per 10 minutes, 30 per hour overall. Active wakes: 5-minute interval per channel, 6 per hour.
@@ -51,14 +62,21 @@ flowchart TD
 - quiet-after-active: SKIP at night (00:00–08:00 KST), or if the bot just spoke or spoke within the last 30 minutes.
 - no-response-followup: SKIP if the bot's earlier remark was short or not technical.
 - Messages already delivered through a fast path are not sent again by flush.
-- If there is an image: FORWARD (it needs to be understood). repo-request, tech-question, career-concern and tech-statement are always FORWARD.
+- If there is an image: FORWARD (it needs to be understood). repo-request and interject (and the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass.
 
 ### Stage 2 — Reply-target resolution
 - If the message is a Discord "reply", relay fetches the **replied-to message and its surroundings** (the N messages before it, and later messages from the same author) via read-only REST and passes them to gate. Replies to bot messages don't use this path.
 - If the reply is a **meta instruction** (a short instruction such as "다시 답변해줘", "answer again") or a **mention-only reply** (a mention plus trivial filler such as "?", "응" ("yeah") or "답변" ("answer")), the text of the replied-to message becomes the **actual question**. Every later decision (rules, identity, retrieval, queue) is based on that text.
 - For a reply that has its own topic, the replied-to message is attached only as context in the prompt.
 - If the same question is already in the queue, it is treated as a duplicate (dup) and not researched again.
-- If the message is mention-only but not a reply, the target can't be fetched, or the target has no usable content, it is FORWARD as before.
+- **A mention-only message that is not a reply:** if the same person posted a substantive message in the same channel within about 3 minutes, with at most 2 messages from other people in between, that message becomes the question (someone posted a question and then a separate mention). The rest of the path is the same as for a mention-only reply.
+- If there is no such earlier message, the target can't be fetched, or the target has no usable content, it is FORWARD as before.
+
+### Coalescing wakes
+When a question and a mention were sent separately, the question (as an interjection) and the mention (as direct) used to wake the answer routine separately, and the bot answered twice. Now relay remembers each message's wake state (pending, forwarded, local answer, queued, skipped) so that only one answer goes out.
+- If the earlier question's wake is still pending or hasn't started, the mention takes the question over and the earlier wake becomes SKIP ("merged into the mention").
+- If the earlier question's wake was already forwarded or answered locally, relay waits up to 150 seconds for the bot's answer. If it arrives, the mention is SKIP; if not, the mention answers once.
+- If the bot already answered the earlier question (checked the same way as the queue follow-up's "already answered" check), the mention is SKIP.
 
 ### Stage 3 — Identity guard
 Questions about the bot's own model, provider or identity, such as "무슨 모델이야?" ("what model are you?") or "누가 만들었어?" ("who made you?"), are **not sent down the note path.** They are handled with a light joking deflection (generated by a local model and passing review) or forwarded. Questions about a topic ("리눅스는 누가 만들었어?", "who made Linux?") don't count.
