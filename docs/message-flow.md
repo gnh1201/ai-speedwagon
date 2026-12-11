@@ -13,7 +13,7 @@ relay는 메시지를 받으면 아래 순서로 신호를 판정해요. 신호 
 | **bot-followup** | 봇이 방금 답한 사람이 멘션 없이 이어서 말함 (약 10분 창) | 즉시 처리 |
 | **repo-request** | 레포를 지목하며 수정/PR을 요청 | 즉시 처리 (메인 커뮤니티 서버만) |
 | **interject** | 봇을 부르지 않은 메시지 중 FrogNano-4B-2609가 "봇이 답하면 분명히 도움이 된다"고 판단한 것 | 즉시 처리. 아래 "끼어들기 판단" 참고 |
-| answer-like · tech-question · tech-statement · career-concern | 예전 정규식 빠른 경로 | 지금은 **끼어들기 판단의 대체 경로**로만 써요(모델 오류·시간 초과·바쁨일 때) |
+| answer-like · tech-question · tech-statement · career-concern | 예전 정규식 빠른 경로 | 지금은 `interject_rule_fallback`을 true로 켰을 때만 **끼어들기 판단의 대체 경로**로 써요(모델 오류·시간 초과·바쁨일 때, 기본은 꺼져 있어요) |
 | **flush** | 일반 대화 배치 (조용해진 뒤 90초 / 15개 / 5분) | 신호 목록(기술, 이미지, 금액 등)과 함께 gate로 |
 | **quiet-after-active** | 여럿이 활발히 얘기하다 약 7분간 조용해짐 | 채널당 시간당 1회, 밤 시간대와 봇이 최근 말했으면 건너뜀 |
 | **no-response-followup** | 봇의 실질적인 기술 발언에 3분 넘게 반응이 없음 | 짧은 발언·이미 다시 말한 경우는 건너뜀 |
@@ -25,9 +25,10 @@ relay는 메시지를 받으면 아래 순서로 신호를 판정해요. 신호 
 1. 웃음·이모지만 있거나 너무 짧은 메시지는 모델을 부르지 않아요.
 2. **정체성 가드가 먼저예요.** "쟤 무슨 모델 기반이에요?" 같은 봇 정체 질문에는 모델이 과하게 끼어들려고 해서, 이런 질문은 모델에 묻지 않고 끼어들지 않아요.
 3. 채널 시간당 한도와 봇의 마지막 발언 뒤 15초 간격을 지켜요.
-4. FrogNano-4B-2609가 대화 맥락 없이 대상 메시지 하나만 보고 `INTERJECT | RESEARCH_ONLY | SKIP` 중 하나를 내요. 기준 설명과 예시 10개(평가의 조정용 데이터에서만 고름)가 프롬프트에 들어 있어요. 첫 토큰 확률로 계산한 P(INTERJECT)가 기준값(`interject_threshold`, 지금 0.7) 이상일 때만 끼어들어요.
-5. 모델 오류·시간 초과·바쁨(2초 넘게 차례를 못 받음)이면 예전 정규식 규칙이 판단해요.
-6. 판단마다 확률, 결정, 규칙이었다면 어떻게 했을지, 대체 이유를 `interject-log.jsonl`에 남겨요.
+4. **직접 호출이나 bot-followup을 gate가 처리하는 동안에는 모델을 부르지 않아요.** 처리 중인 호출 수를 세어 두고(`gate.decide` 안에서 올리고 `finally`에서 내려요), 0이 아니면 바로 건너뛰며 `interject-log.jsonl`에 `live call in progress`로 남겨요. 두 모델이 같은 CPU를 쓰기 때문에 끼어들기 판단이 사용자가 부른 답을 느리게 만들지 않게 하려는 거예요. `interject_skip_during_live`로 끌 수 있어요(기본 켜짐).
+5. FrogNano-4B-2609가 대화 맥락 없이 대상 메시지 하나만 보고 `INTERJECT | RESEARCH_ONLY | SKIP` 중 하나를 내요. 기준 설명과 예시 10개(평가의 조정용 데이터에서만 고름)가 프롬프트에 들어 있어요. 첫 토큰 확률로 계산한 P(INTERJECT)가 기준값(`interject_threshold`, 지금 0.7) 이상일 때만 끼어들어요.
+6. 모델 오류·시간 초과·바쁨(2초 넘게 차례를 못 받음)이면 **조용히 건너뛰어요**(`interject_rule_fallback` false, 기본 설정). 로그에는 `model unavailable (오류 종류), quiet skip`으로 남아요. 이 값을 true로 바꾸면 예전처럼 정규식 규칙이 판단해요. 모델이 바쁠 때는 규칙이 훨씬 쉽게 끼어들어서, 원하지 않는 발언이 나간 적이 있어요.
+7. 판단마다 확률, 결정, 규칙이었다면 어떻게 했을지, 대체 이유를 `interject-log.jsonl`에 남겨요.
 
 직접 멘션, 이름 호출, bot-followup, repo-request, 쿨다운, "이미 답한 메시지" 확인, 스팸 확인, 리서치 신호 수집은 그대로예요. RESEARCH_ONLY는 따로 답하지 않고, 리서치 신호는 기존 리서치 판단이 맡아요.
 
@@ -62,7 +63,7 @@ flowchart TD
 - quiet-after-active: 밤(KST 0~8시), 봇이 방금 말했거나 최근 30분 안에 말했으면 SKIP.
 - no-response-followup: 봇의 이전 발언이 짧거나 기술 내용이 없으면 SKIP.
 - 이미 빠른 경로로 전달된 메시지는 flush에서 다시 보내지 않아요.
-- 이미지가 있으면 FORWARD(이해가 필요), repo-request·interject(그리고 대체 경로인 tech-question·career-concern·tech-statement)는 이 확인들을 통과하면 항상 FORWARD.
+- 이미지가 있으면 FORWARD(이해가 필요), repo-request·interject(그리고 대체 경로를 켰을 때의 tech-question·career-concern·tech-statement)는 이 확인들을 통과하면 항상 FORWARD.
 
 ### 2단계 — 답장 대상 해석 (reply target)
 - 디스코드 "답장"이면 relay가 **답장 대상 메시지와 그 주변**(앞 N개, 같은 작성자의 뒤 메시지)을 읽기 전용 REST로 가져와 gate에 넘겨요. 봇 메시지에 대한 답장은 이 경로를 쓰지 않아요.

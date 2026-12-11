@@ -48,7 +48,8 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 | Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, judge. Lowered priority with `nice` |
 
 - Both bind to localhost only. Context 4096, `--parallel 1`, and a small prompt cache limit to prevent memory blowups.
-- FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow. The interjection decision waits only 2 seconds for its turn and falls back to rules otherwise, so it never holds up name calls or direct calls.
+- Threads are FrogNano-4B-2609 `-t 4 -tb 4` and Gemma 4 12B IT `-t 4 -tb 4`, so the total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second. Now it is about 12 tokens when both run. The price is lower speed when one runs alone (for a ~1000-token prompt: FrogNano-4B-2609 about 147 → 107 tokens/s, Gemma 4 12B IT about 42 → 29 tokens/s).
+- FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow. The interjection decision waits only 2 seconds for its turn and otherwise skips quietly (default setting), and it never calls the model while a direct call is being processed, so it does not hold up name calls or direct calls.
 - If Gemma 4 12B IT is down or busy (wait limit exceeded), the answer is not handed to FrogNano-4B-2609 instead; it goes to the agent.
 - Disabling Gemma 4 12B IT: when a marker file exists, the start script doesn't launch the server.
 - The watchdog keeps each server alive by calling its `run-*.sh` every 30 seconds.

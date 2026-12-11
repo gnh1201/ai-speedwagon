@@ -30,7 +30,7 @@ The bot never says which model or provider it runs on. This is enforced in two l
 - Local answers: per-channel hourly cap (`local_rate_per_hour`); name calls: 5 per user per 10 minutes.
 - Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
 - `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).
-- FrogNano-4B-2609 decides whether to interject, but questions about the bot's identity are never sent to it and get no interjection (the identity guard comes first). The per-channel hourly limit and a 15-second gap after the bot's posts also apply.
+- FrogNano-4B-2609 decides whether to interject, but questions about the bot's identity are never sent to it and get no interjection (the identity guard comes first). The per-channel hourly limit and a 15-second gap after the bot's posts also apply. If the model fails, or a direct call is being processed, the bot does not interject and stays quiet (rules do not decide in its place).
 - When a question and a mention are sent separately, relay coalesces the two wakes so only one answer goes out.
 
 ## 6. Forward on failure (fail-open / forward)

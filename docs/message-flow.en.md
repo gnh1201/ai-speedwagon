@@ -13,7 +13,7 @@ When relay receives a message, it detects signals in the order below. The signal
 | **bot-followup** | Someone the bot just answered continues without a mention (about a 10-minute window) | Processed immediately |
 | **repo-request** | A request to modify / open a PR on a named repo | Processed immediately (main community server only) |
 | **interject** | A message that doesn't call the bot, where FrogNano-4B-2609 judges that a reply from the bot would clearly help | Processed immediately. See "Interjection decision" below |
-| answer-like · tech-question · tech-statement · career-concern | The old regex fast paths | Now used only as the **fallback for the interjection decision** (model error, timeout or busy) |
+| answer-like · tech-question · tech-statement · career-concern | The old regex fast paths | Now used only as the **fallback for the interjection decision** when `interject_rule_fallback` is true (model error, timeout or busy; off by default) |
 | **flush** | Batch of ordinary conversation (90 s of quiet / 15 messages / 5 minutes) | Sent to gate together with a list of signals (technical, image, amounts, etc.) |
 | **quiet-after-active** | Several people were talking actively, then it went quiet for about 7 minutes | Once per channel per hour; skipped at night and if the bot spoke recently |
 | **no-response-followup** | No reaction for more than 3 minutes to a substantive technical remark by the bot | Skipped if the remark was short or already repeated |
@@ -25,9 +25,10 @@ Whether the bot speaks first on a message that doesn't call it (watched channels
 1. Messages with only laughter or emoji, or that are too short, don't reach the model.
 2. **The identity guard comes first.** The model tends to jump in on questions about the bot's identity, such as "쟤 무슨 모델 기반이에요?" ("what model is that bot based on?"), so those questions are not sent to the model and get no interjection.
 3. The per-channel hourly limit and a 15-second gap after the bot's last post apply.
-4. FrogNano-4B-2609 looks at the target message alone, without conversation context, and outputs one of `INTERJECT | RESEARCH_ONLY | SKIP`. The prompt holds the criteria and 10 examples (taken only from the tuning split of the evaluation). The bot interjects only when P(INTERJECT), computed from the first-token probabilities, is at or above the threshold (`interject_threshold`, currently 0.7).
-5. On model error, timeout or busy (no turn within 2 seconds), the old regex rules decide.
-6. Every decision is logged to `interject-log.jsonl` with the probability, the decision, what the rules would have done, and any fallback reason.
+4. **While the gate is processing a direct call or a bot-followup, the model is not called.** The number of live calls in progress is counted (raised inside `gate.decide`, lowered in `finally`); if it is not zero the decision is skipped at once and logged to `interject-log.jsonl` as `live call in progress`. Both models share the same CPU, and this keeps an interjection check from slowing down an answer someone asked for. It can be turned off with `interject_skip_during_live` (on by default).
+5. FrogNano-4B-2609 looks at the target message alone, without conversation context, and outputs one of `INTERJECT | RESEARCH_ONLY | SKIP`. The prompt holds the criteria and 10 examples (taken only from the tuning split of the evaluation). The bot interjects only when P(INTERJECT), computed from the first-token probabilities, is at or above the threshold (`interject_threshold`, currently 0.7).
+6. On model error, timeout or busy (no turn within 2 seconds), the bot **stays quiet and skips** (`interject_rule_fallback` false, the default setting). The log line reads `model unavailable (error type), quiet skip`. Setting it to true brings back the old regex rules. When the model is busy the rules interject far more easily, and an unwanted post went out that way once.
+7. Every decision is logged to `interject-log.jsonl` with the probability, the decision, what the rules would have done, and any fallback reason.
 
 Direct mentions, name calls, bot-followup, repo-request, cooldowns, the "already answered" check, spam checks and research signal collection are unchanged. RESEARCH_ONLY gets no reply; research signals stay with the existing research decision.
 
@@ -62,7 +63,7 @@ flowchart TD
 - quiet-after-active: SKIP at night (00:00–08:00 KST), or if the bot just spoke or spoke within the last 30 minutes.
 - no-response-followup: SKIP if the bot's earlier remark was short or not technical.
 - Messages already delivered through a fast path are not sent again by flush.
-- If there is an image: FORWARD (it needs to be understood). repo-request and interject (and the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass.
+- If there is an image: FORWARD (it needs to be understood). repo-request and interject (and, when the rule fallback is on, the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass.
 
 ### Stage 2 — Reply-target resolution
 - If the message is a Discord "reply", relay fetches the **replied-to message and its surroundings** (the N messages before it, and later messages from the same author) via read-only REST and passes them to gate. Replies to bot messages don't use this path.
