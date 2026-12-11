@@ -49,6 +49,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `guild_test43.py` | Multi-server rules |
 | `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
 | `name_call_fallback_test46.py` | Rule decision when the name-call model fails (model mocked) |
+| `interject_note_test50.py` | Interjection note answer (LOCAL), research queue (QUEUE), identity and the switch; answering and dropping stale queue items; relay posting path |
 | `interject_test48.py` | Quiet skip of interjection, counting direct calls in progress and skipping, the off switch |
 | `interject_test47.py` | Interjection decision (mocked model), fallback, identity guard, rate limits, relay-side name-call timeout |
 | `interject_replay47.py` | The 176 held-out messages replayed through the live code path with FrogNano-4B-2609 |
@@ -77,6 +78,7 @@ There are two ways.
 | `name_call_rule_fallback` | Rules decide when the name-call model fails (off: treated as "not a call") |
 | `interject_model` | FrogNano-4B-2609 decides interjections (off: the old regex fast paths). `interject_threshold` (0.7) sets the threshold |
 | `interject_rule_fallback` | If the interjection model fails: true = the old regex rules decide, false (current setting) = skip quietly |
+| `interject_note_answer` | Interjections go through a note answer, then the research queue (false = always hand over as before). `interject_answer_lock_wait_s` (5) is how long to wait for Gemma 4 12B IT, `interject_queue_max_age_s` (1800) is how long a queued interjection stays valid |
 | `interject_skip_during_live` | Do not call the interjection model while a direct call or bot-followup is being processed (false to turn off) |
 | `mention_only_prev_message` | A mention-only message that is not a reply takes over the question just before it + coalescing wakes |
 | `allowed_guilds` | Change to a list allowing only the main server for single-server behavior |
@@ -103,10 +105,11 @@ Features were added in `bakNN` units at the owner's request.
 | bak44 | FrogNano-4B-2609 decides the work type (WORK/RESEARCH) + strong rules |
 | bak45 | Mention-only replies use the reply target as the question / research follow-up and hand-off skipped if already answered |
 | bak46 | Rules decide when the name-call model fails |
-| bak48 | **Recent:** a failed interjection model means a quiet skip / no interjection model call while a direct call is processed / thread counts of the two models set within the core count |
 | bak47 | FrogNano-4B-2609 decides interjections / rules also decide when relay's own name-call limit runs out / a separate mention after a question answers that question once |
+| bak48 | a failed interjection model means a quiet skip / no interjection model call while a direct call is processed / thread counts of the two models set within the core count |
+| bak50 | **Recent:** interjections also go note answer → research queue → answer / queued interjections older than 30 minutes are dropped |
 
-### Recent changes (bak45–bak48)
+### Recent changes (bak45–bak50)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
 
 - **bak46:** if the name-call model times out, errors or is busy, the message is no longer dropped; rules decide. A message that starts with the name or briefly calls it ("냥미네이터 손") is a call; one that only mentions the name ("냥미네이터가 어제 그랬잖아", "Nyaminator said that yesterday") is not.
@@ -114,6 +117,7 @@ When a question had entered the research queue and the asker then replied with o
 - **bak47 B:** FrogNano-4B-2609 decides interjections ([message-flow](message-flow.en.md#interjection-decision-frognano-4b-2609)). If the model fails, the old rules decide.
 - **bak47 C:** when someone posts a question and then a separate mention-only message, the earlier message becomes the question and is coalesced with the question's own wake, so the bot answers once.
 - **bak48:** while a direct call was being processed, an interjection check held FrogNano-4B-2609 and the two models shared the CPU, so everything slowed down, and when a timed-out check was replaced by the regex rules an unwanted post went out. So (1) when the interjection model fails the bot skips quietly (`interject_rule_fallback` false), (2) the interjection model is not called at all while a direct call or bot-followup is processed (`interject_skip_during_live`), and (3) both model servers now use 4 threads ([architecture](architecture.en.md)). Known: after the thread reduction, processing the ~1000-token interjection prompt from scratch (no cache) takes about 10 seconds and can exceed the 8-second limit (then it skips quietly). With the cache it takes about 1 second.
+- **bak50:** an interjection used to be handed to the agent system unconditionally. Now, like the other paths, (1) it is tried against the knowledge notes (Gemma 4 12B IT + intent check + judge), and (2) if there is no note or it is weak, it goes to the research queue and the answer is posted after research. Identity, bot internals, links and work requests are handed over as before, and no note answer is attempted while a direct call is processed. A queued interjection older than 30 minutes is dropped instead of answered ([message-flow](message-flow.en.md)). Setting `interject_note_answer` to false reverts it.
 
 ## Known limitations
 - Under high box load, note answers can take 70–90 seconds.

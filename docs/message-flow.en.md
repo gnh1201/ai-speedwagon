@@ -12,7 +12,7 @@ When relay receives a message, it detects signals in the order below. The signal
 | **called-by-name** | The bot is called by name without a mention (e.g. its nickname) | FrogNano-4B-2609 decides YES/NO whether the bot is being addressed or merely talked about. If the model fails, times out or is busy, **rules decide** (a message that starts with the name or briefly calls it is a call; "냥미네이터가 …"-style mentions are not). The same rules apply when relay's own 20-second limit runs out first. Same path as direct. Limited to 5 per user per 10 minutes |
 | **bot-followup** | Someone the bot just answered continues without a mention (about a 10-minute window) | Processed immediately |
 | **repo-request** | A request to modify / open a PR on a named repo | Processed immediately (main community server only) |
-| **interject** | A message that doesn't call the bot, where FrogNano-4B-2609 judges that a reply from the bot would clearly help | Processed immediately. See "Interjection decision" below |
+| **interject** | A message that doesn't call the bot, where FrogNano-4B-2609 judges that a reply from the bot would clearly help | Processed immediately: tries a note answer, then the research queue, and hands the message to the agent system if neither applies. See "Interjection decision" and "Interjection answer path" below |
 | answer-like · tech-question · tech-statement · career-concern | The old regex fast paths | Now used only as the **fallback for the interjection decision** when `interject_rule_fallback` is true (model error, timeout or busy; off by default) |
 | **flush** | Batch of ordinary conversation (90 s of quiet / 15 messages / 5 minutes) | Sent to gate together with a list of signals (technical, image, amounts, etc.) |
 | **quiet-after-active** | Several people were talking actively, then it went quiet for about 7 minutes | Once per channel per hour; skipped at night and if the bot spoke recently |
@@ -29,6 +29,16 @@ Whether the bot speaks first on a message that doesn't call it (watched channels
 5. FrogNano-4B-2609 looks at the target message alone, without conversation context, and outputs one of `INTERJECT | RESEARCH_ONLY | SKIP`. The prompt holds the criteria and 10 examples (taken only from the tuning split of the evaluation). The bot interjects only when P(INTERJECT), computed from the first-token probabilities, is at or above the threshold (`interject_threshold`, currently 0.7).
 6. On model error, timeout or busy (no turn within 2 seconds), the bot **stays quiet and skips** (`interject_rule_fallback` false, the default setting). The log line reads `model unavailable (error type), quiet skip`. Setting it to true brings back the old regex rules. When the model is busy the rules interject far more easily, and an unwanted post went out that way once.
 7. Every decision is logged to `interject-log.jsonl` with the probability, the decision, what the rules would have done, and any fallback reason.
+
+### Interjection answer path (bak50)
+A message chosen for an interjection is answered through notes and research like the other paths (`interject_note_answer`, on by default). The safeguards (identity guard, per-channel hourly limit, 15-second gap, skipping during a direct call) are unchanged.
+1. Identity questions, bot internals (messages that mention the frontier model, the agent system and the like), messages with a link, long text, numbers or code, and work requests are **handed to the agent system** as before. Neither notes nor the queue are used for them.
+2. Any other message is tried against the knowledge notes. If Gemma 4 12B IT passes the intent check and the judge, the result is **LOCAL**: the answer is posted as a reply to the original message. If the bot posted in the same channel within the last 120 seconds, it is not posted.
+3. If there is no suitable note or it is weak, the message goes to the **research queue (QUEUE)**: the research routine researches it and writes a note, and then relay posts the answer from that note ([queue lifecycle](knowledge-and-research.en.md)). For interjections the queue also takes technical remarks that are not questions. No acknowledgement reply is posted.
+4. If a direct call is being processed, or Gemma 4 12B IT is not free within 5 seconds, no note answer is attempted and the message is handed over as before, so an answer someone asked for is never delayed.
+5. **Late answers are prevented:** a queued interjection older than 30 minutes (`interject_queue_max_age_s`, default 1800 seconds) is dropped (`dropped`) with no research, answer or hand-over. The "already answered?" check before the follow-up still applies.
+6. If the note answer fails after research and the message is handed to the agent system, it is marked as an interjection, not a direct call, and the agent system is told to answer only if it helps the conversation as it is now.
+7. Setting `interject_note_answer` to false restores "always hand over" with no restart.
 
 Direct mentions, name calls, bot-followup, repo-request, cooldowns, the "already answered" check, spam checks and research signal collection are unchanged. RESEARCH_ONLY gets no reply; research signals stay with the existing research decision.
 
@@ -63,7 +73,7 @@ flowchart TD
 - quiet-after-active: SKIP at night (00:00–08:00 KST), or if the bot just spoke or spoke within the last 30 minutes.
 - no-response-followup: SKIP if the bot's earlier remark was short or not technical.
 - Messages already delivered through a fast path are not sent again by flush.
-- If there is an image: FORWARD (it needs to be understood). repo-request and interject (and, when the rule fallback is on, the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass.
+- If there is an image: FORWARD (it needs to be understood). repo-request (and, when the rule fallback is on, the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass. interject is FORWARD only when `interject_note_answer` is off or neither a note answer nor the queue applies (see "Interjection answer path").
 
 ### Stage 2 — Reply-target resolution
 - If the message is a Discord "reply", relay fetches the **replied-to message and its surroundings** (the N messages before it, and later messages from the same author) via read-only REST and passes them to gate. Replies to bot messages don't use this path.

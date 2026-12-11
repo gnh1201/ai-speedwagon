@@ -31,6 +31,7 @@ The bot never says which model or provider it runs on. This is enforced in two l
 - Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
 - `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).
 - FrogNano-4B-2609 decides whether to interject, but questions about the bot's identity are never sent to it and get no interjection (the identity guard comes first). The per-channel hourly limit and a 15-second gap after the bot's posts also apply. If the model fails, or a direct call is being processed, the bot does not interject and stays quiet (rules do not decide in its place).
+- Interjection answers are built only from notes, then research, and a queued interjection older than 30 minutes is not posted because the conversation has moved on. No note answer is made for messages about the bot's internals, identity questions, links or work requests.
 - When a question and a mention are sent separately, relay coalesces the two wakes so only one answer goes out.
 
 ## 6. Forward on failure (fail-open / forward)
