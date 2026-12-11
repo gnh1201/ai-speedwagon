@@ -49,9 +49,10 @@ stateDiagram-v2
 6. **실패 처리.** 리서치 실패, 노트 없음, judge FAIL, 게시 실패, 2시간 타임아웃이면 답변 루틴에 FORWARD해요(최대 3회 재시도).
 7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(Gemma 4 12B IT가 70~90초 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요. 답장이 아닌 멘션만 있는 메시지가 앞 질문을 넘겨받아 대기열에 들어간 경우(bak47)에는, 그 앞 질문에 봇이 단 답도 "이미 답함"으로 봐요.
 8. **끼어들기 항목(bak50).** 봇을 부르지 않은 메시지에 끼어들기로 정해진 질문·기술 이야기도 같은 대기열에 들어와요(`kind`가 `interject`). 조사 후 답은 원 메시지에 대한 답장으로 올라가요. 만든 지 `interject_queue_max_age_s`(기본 1800초)를 넘긴 끼어들기 항목은 대화가 이미 지나갔다고 보고 조사 요청·답·넘기기 없이 `dropped`로 끝내요. 에이전트 시스템으로 넘길 때는 직접 호출이 아니라 끼어들기로 표시해요.
+9. **링크 항목(bak52).** 링크가 있는 질문·요청은 노트 검색 없이 곧바로 대기열에 들어와요([링크 먼저 리서치](message-flow.md#링크-먼저-리서치-bak52)). 항목에 `link_research: true`와 `urls`가 붙고, 웨이크에도 링크 목록과 "링크된 페이지를 먼저 읽고 관련 노트를 만들거나 보강하라"는 안내가 실려요. 같은 글이어도 링크가 다르면 중복으로 묶지 않아요. 후속 답변은 다른 항목과 같아요(링크를 뺀 질문으로 그 노트에서 Gemma 4 12B IT가 답하고, 실패하면 FORWARD). 대기열 타임아웃(`research_queue_timeout_h`, 2시간)은 그대로예요.
 
 ## 설정 (비밀 아님)
-`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`, `interject_queue_max_age_s`.
+`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`.
 
 ## 신호 기반 리서치 웨이크 (`research_gate.py`)
 대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 루틴을 깨우고(웨이크 간 최소 5분), 시크릿은 호출 시점에 파일에서 읽어 로그에 남기지 않아요. 이 버퍼는 답변 게이트와 독립이에요.
