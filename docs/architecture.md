@@ -5,11 +5,11 @@
 ```
 discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ relay.py                     # 디스코드 게이트웨이 클라이언트, 신호 판정, 배치, 웹훅 POST, 큐 루프
-├─ gate.py                      # decide(): 규칙 + FrogNano + gemma 판단
+├─ gate.py                      # decide(): 규칙 + FrogNano-4B-2609 + Gemma 4 12B IT 판단
 ├─ kb.py / kb_answer.py         # 노트 검색(BM25) / 노트 기반 답변 생성·검수
 ├─ research_gate.py             # 리서치 웨이크 판단과 POST
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
-├─ name_call.py                 # 이름 호출 판단 (FrogNano YES/NO)
+├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO)
 ├─ prefilter.py                 # 기술 신호 정규식
 ├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
@@ -18,8 +18,8 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
-├─ run-llama.sh                 # FrogNano 서버 기동 (watchdog이 호출)
-├─ run-gemma.sh                 # gemma 서버 기동
+├─ run-llama.sh                 # FrogNano-4B-2609 서버 기동 (watchdog이 호출)
+├─ run-gemma.sh                 # Gemma 4 12B IT 서버 기동
 └─ models/                      # GGUF 모델 파일
 ```
 
@@ -41,13 +41,13 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 ### 로컬 모델 서버 (llama.cpp)
 | 서버 | 포트 | 모델 | 용도 |
 |---|---|---|---|
-| FrogNano | 127.0.0.1:8091 | FrogNano-4B, Q4_K_M | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
-| gemma | 127.0.0.1:8092 | gemma 12B (QAT q4_0) | 답변 작성, 의도 확인, judge. `nice`로 우선순위를 낮춤 |
+| FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
+| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, judge. `nice`로 우선순위를 낮춤 |
 
 - 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, 프롬프트 캐시를 작게 제한해서 메모리 폭주를 막아요.
-- FrogNano 호출은 `_llm_lock`, gemma 호출은 별도의 `_answer_lock`을 써요. 그래서 gemma가 느려도 이름 호출 판단은 기다리지 않아요.
-- gemma가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano에 대신 시키지 않고 에이전트에게 넘겨요.
-- gemma 끄기: 표식 파일을 만들면 기동 스크립트가 서버를 띄우지 않아요.
+- FrogNano-4B-2609 호출은 `_llm_lock`, Gemma 4 12B IT 호출은 별도의 `_answer_lock`을 써요. 그래서 Gemma 4 12B IT가 느려도 이름 호출 판단은 기다리지 않아요.
+- Gemma 4 12B IT가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano-4B-2609에 대신 시키지 않고 에이전트에게 넘겨요.
+- Gemma 4 12B IT 끄기: 표식 파일을 만들면 기동 스크립트가 서버를 띄우지 않아요.
 - 각 서버는 워치독이 30초마다 `run-*.sh`를 호출해서 살아 있게 해요.
 
 ### 지식 베이스 (`knowledge/`, `kb.py`, `kb_answer.py`)
