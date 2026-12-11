@@ -49,6 +49,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `guild_test43.py` | Multi-server rules |
 | `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
 | `name_call_fallback_test46.py` | Rule decision when the name-call model fails (model mocked) |
+| `model_mention_test51.py` | Note answer and research queue for messages that only mention AI product or model names, questions about the bot itself stay FORWARD, dropping answers that state the bot's identity |
 | `interject_note_test50.py` | Interjection note answer (LOCAL), research queue (QUEUE), identity and the switch; answering and dropping stale queue items; relay posting path |
 | `interject_test48.py` | Quiet skip of interjection, counting direct calls in progress and skipping, the off switch |
 | `interject_test47.py` | Interjection decision (mocked model), fallback, identity guard, rate limits, relay-side name-call timeout |
@@ -73,6 +74,7 @@ There are two ways.
 | `research_queue` | No new queue items (open items are processed to the end) |
 | `note_answer_intent`, `note_answer_context_msgs` | Intent check / conversation context |
 | `reply_target_context`, `identity_guard` | Reply-target resolution / identity routing (the output guard stays) |
+| `model_mention_note_answer` | Sends messages that only mention AI product or model names down the note answer → research path (off: the old hard rule, always FORWARD) |
 | `mention_only_reply_target`, `research_followup_skip_answered` | Mention-only reply resolution / follow-up duplicate prevention |
 | `name_call`, `wake_brief`, `research_wake` | Name calls / brief / research wake |
 | `name_call_rule_fallback` | Rules decide when the name-call model fails (off: treated as "not a call") |
@@ -107,9 +109,10 @@ Features were added in `bakNN` units at the owner's request.
 | bak46 | Rules decide when the name-call model fails |
 | bak47 | FrogNano-4B-2609 decides interjections / rules also decide when relay's own name-call limit runs out / a separate mention after a question answers that question once |
 | bak48 | a failed interjection model means a quiet skip / no interjection model call while a direct call is processed / thread counts of the two models set within the core count |
-| bak50 | **Recent:** interjections also go note answer → research queue → answer / queued interjections older than 30 minutes are dropped |
+| bak50 | interjections also go note answer → research queue → answer / queued interjections older than 30 minutes are dropped |
+| bak51 | **Recent:** messages that only mention AI product or model names also go note answer → research queue → answer / questions aimed at the bot itself stay FORWARD / answers that state the bot's own identity are dropped |
 
-### Recent changes (bak45–bak50)
+### Recent changes (bak45–bak51)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
 
 - **bak46:** if the name-call model times out, errors or is busy, the message is no longer dropped; rules decide. A message that starts with the name or briefly calls it ("냥미네이터 손") is a call; one that only mentions the name ("냥미네이터가 어제 그랬잖아", "Nyaminator said that yesterday") is not.
@@ -118,6 +121,7 @@ When a question had entered the research queue and the asker then replied with o
 - **bak47 C:** when someone posts a question and then a separate mention-only message, the earlier message becomes the question and is coalesced with the question's own wake, so the bot answers once.
 - **bak48:** while a direct call was being processed, an interjection check held FrogNano-4B-2609 and the two models shared the CPU, so everything slowed down, and when a timed-out check was replaced by the regex rules an unwanted post went out. So (1) when the interjection model fails the bot skips quietly (`interject_rule_fallback` false), (2) the interjection model is not called at all while a direct call or bot-followup is processed (`interject_skip_during_live`), and (3) both model servers now use 4 threads ([architecture](architecture.en.md)). Known: after the thread reduction, processing the ~1000-token interjection prompt from scratch (no cache) takes about 10 seconds and can exceed the 8-second limit (then it skips quietly). With the cache it takes about 1 second.
 - **bak50:** an interjection used to be handed to the agent system unconditionally. Now, like the other paths, (1) it is tried against the knowledge notes (Gemma 4 12B IT + intent check + judge), and (2) if there is no note or it is weak, it goes to the research queue and the answer is posted after research. Identity, bot internals, links and work requests are handed over as before, and no note answer is attempted while a direct call is processed. A queued interjection older than 30 minutes is dropped instead of answered ([message-flow](message-flow.en.md)). Setting `interject_note_answer` to false reverts it.
+- **bak51:** it used to be that any message containing an AI product or model name hit the hard rule ("bot internals / model identity") and was handed to the agent system unconditionally, even when it had nothing to do with the bot, such as a question comparing subscription plans. Now (1) gate first decides whether the message is aimed at the bot itself (a second-person word or a bot name together with a model, provider or internals word, or a mention of the frontier model, the agent system, the routine or the prompt). Those are FORWARD as before. (2) Any other message is treated like a normal question: a note answer (Gemma 4 12B IT + intent check + judge) is tried, and if there is no note or it is weak, the message goes to the research queue and is answered after research. (3) If an answer on this path contains a sentence in which the bot states its own identity, the answer is dropped and not posted. Set `model_mention_note_answer` to false to roll back ([message-flow](message-flow.en.md), [safety](safety.en.md)).
 
 ## Known limitations
 - Under high box load, note answers can take 70–90 seconds.
