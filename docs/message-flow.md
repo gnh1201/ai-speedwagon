@@ -1,3 +1,5 @@
+**한국어** | [English](message-flow.en.md)
+
 # Message flow / 메시지 흐름
 
 ## 1. 신호 (relay) / Signals

@@ -1,3 +1,5 @@
+**한국어** | [English](safety.en.md)
+
 # Safety / 안전 장치
 
 ## 1. 정체를 말하지 않기 (identity guard)

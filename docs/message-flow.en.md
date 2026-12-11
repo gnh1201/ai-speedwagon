@@ -1,0 +1,107 @@
+[한국어](message-flow.md) | **English**
+
+# Message flow
+
+## 1. Signals (relay)
+
+When relay receives a message, it detects signals in the order below. The signal type (`kind`) determines which gate rules apply afterwards.
+
+| Signal | When | Handling |
+|---|---|---|
+| **direct** | The bot is mentioned, or someone replies to a bot message | Immediately, without batching. Works in every allowed server. Explicit mentions and replies are exempt from rate limits |
+| **called-by-name** | The bot is called by name without a mention (e.g. its nickname) | FrogNano-4B-2609 decides YES/NO whether the bot is being addressed or merely talked about. NO on failure or when busy. Same path as direct. Limited to 5 per user per 10 minutes |
+| **bot-followup** | Someone the bot just answered continues without a mention (about a 10-minute window) | Processed immediately |
+| **answer-like** | A message that looks like an answer to someone else's question is posted right after a bot message | Processed immediately |
+| **tech-question** | Question/request + technical signal | Processed immediately, with a per-channel hourly limit |
+| **tech-statement** | A statement of 12+ characters with a technical signal (mentions of leaks or hacking count even if short) | Processed immediately |
+| **repo-request** | A request to modify / open a PR on a named repo | Processed immediately (main community server only) |
+| **career-concern** | Career concerns | Processed immediately |
+| **flush** | Batch of ordinary conversation (90 s of quiet / 15 messages / 5 minutes) | Sent to gate together with a list of signals (technical, image, amounts, etc.) |
+| **quiet-after-active** | Several people were talking actively, then it went quiet for about 7 minutes | Once per channel per hour; skipped at night and if the bot spoke recently |
+| **no-response-followup** | No reaction for more than 3 minutes to a substantive technical remark by the bot | Skipped if the remark was short or already repeated |
+
+The `image` signal is added to the batch signals when a message has an image attached.
+
+### Limits on the relay side
+- Ordinary wakes: once per channel per 10 minutes, 30 per hour overall. Active wakes: 5-minute interval per channel, 6 per hour.
+- direct: 5 per user per 10 minutes, 40 per hour overall (explicit mentions and replies are exempt).
+- Messages from the bot itself and from other bots or webhook authors are ignored.
+
+## 2. Stages of gate.decide()
+
+```mermaid
+flowchart TD
+  A[Wake candidate] --> B[1 Rules<br/>already answered · spam · laughter only · cooldown]
+  B -->|SKIP| X1[SKIP]
+  B --> C[2 Reply-target resolution<br/>meta instruction · mention only]
+  C --> D[3 Identity guard]
+  D -->|identity question| X2[Joking deflection LOCAL or FORWARD]
+  D --> E[4 FrogNano-4B-2609 classification<br/>SOCIAL / TECH / HARD]
+  E --> F[5 FrogNano-4B-2609 work type<br/>WORK / RESEARCH + strong rules]
+  F -->|WORK| X3[FORWARD]
+  F -->|RESEARCH| G[6 Note answer<br/>Gemma 4 12B IT + intent + judge]
+  G -->|pass| X4[LOCAL]
+  G -->|no note · weak| H[7 Research queue check]
+  H -->|pass| X5[QUEUE]
+  H -->|no| X3
+```
+
+### Stage 1 — Rules (no model)
+- If the bot already answered the message: SKIP. Spammy messages or messages containing only laughter/stickers: SKIP.
+- quiet-after-active: SKIP at night (00:00–08:00 KST), or if the bot just spoke or spoke within the last 30 minutes.
+- no-response-followup: SKIP if the bot's earlier remark was short or not technical.
+- Messages already delivered through a fast path are not sent again by flush.
+- If there is an image: FORWARD (it needs to be understood). repo-request, tech-question, career-concern and tech-statement are always FORWARD.
+
+### Stage 2 — Reply-target resolution
+- If the message is a Discord "reply", relay fetches the **replied-to message and its surroundings** (the N messages before it, and later messages from the same author) via read-only REST and passes them to gate. Replies to bot messages don't use this path.
+- If the reply is a **meta instruction** (a short instruction such as "다시 답변해줘", "answer again") or a **mention-only reply** (a mention plus trivial filler such as "?", "응" ("yeah") or "답변" ("answer")), the text of the replied-to message becomes the **actual question**. Every later decision (rules, identity, retrieval, queue) is based on that text.
+- For a reply that has its own topic, the replied-to message is attached only as context in the prompt.
+- If the same question is already in the queue, it is treated as a duplicate (dup) and not researched again.
+- If the message is mention-only but not a reply, the target can't be fetched, or the target has no usable content, it is FORWARD as before.
+
+### Stage 3 — Identity guard
+Questions about the bot's own model, provider or identity, such as "무슨 모델이야?" ("what model are you?") or "누가 만들었어?" ("who made you?"), are **not sent down the note path.** They are handled with a light joking deflection (generated by a local model and passing review) or forwarded. Questions about a topic ("리눅스는 누가 만들었어?", "who made Linux?") don't count.
+
+### Stage 4 — Hard rules + FrogNano-4B-2609 classification
+- If a hard rule matches (links, code, numbers/amounts, leaks, repos, careers, the bot's internal structure, corrections/rebuttals, etc.), the label is HARD.
+- Otherwise FrogNano-4B-2609 labels the message as **SOCIAL / TECH / HARD** (TECH requires a second YES confirmation). If unclear: FORWARD.
+- If the message is SOCIAL and addressed to the bot: simple greetings and thanks get a local reply, and jokes or light small talk get a one-line response from Gemma 4 12B IT (if it passes the guard against mentioning models or providers). On failure: FORWARD.
+
+### Stage 5 — FrogNano-4B-2609 work type (WORK / RESEARCH)
+**WORK** is a request that needs tools or actions (code, file, repo, PR or issue work; running/building/deploying/testing; a specific file, image, link or log; the bot's computer; multi-step tasks). **RESEARCH** is a question that can be answered in words (explanations, summaries, comparisons, recommendations, how-to, technical Q&A, news, latest versions, prices).
+- First, **strong rules** catch definite WORK (no model call): PR/issue requests, anything about the bot's computer, explicit review or code-check requests, and "repo object + action verb". Strong rules can only add WORK.
+- For everything else, FrogNano-4B-2609 outputs one word, `WORK | RESEARCH` (1–2 seconds). On error, timeout, busy, or unexpected output, it falls back to the old rule-based result.
+- **WORK** → FORWARD, without a note answer or the queue.
+- **RESEARCH + real-time question** (latest version, news, etc.): skips the possibly stale notes and goes straight to the research queue to get fresh facts.
+- If the config has `work_type_model: false`, it immediately reverts to the rule-only behavior.
+
+### Stage 6 — Note answer (Gemma 4 12B IT)
+- `kb.py` searches the notes, and only if there is a sufficiently matching note does `kb_answer.py` write an answer with Gemma 4 12B IT.
+- **Intent check:** the prompt first rewrites, in one sentence and using the conversation context, "what the asker is actually asking", and then writes a 1–2 sentence answer. If the intent is unclear: FORWARD. The intent sentence is not posted; it is only logged.
+- **judge:** Gemma 4 12B IT reviews with PASS/FAIL whether the answer directly addresses the intent, agrees with the notes and the facts, and contains no invented numbers, dates or claims of having verified something. On FAIL: FORWARD.
+- Every answer must also pass rule checks (Korean language, length, no links, questions or hedging, etc.) and the output guard ([safety](safety.en.md)).
+- Knowledge list requests ("아는 주제 나열해줘", "list the topics you know") build a short categorized list from `INDEX.md` without generation.
+
+### Stage 7 — Research queue
+If there is no note (no note), the match is weak (weak match), the top two are ambiguous (ambiguous top-2), or the model returns SKIP, the decision is QUEUE **when the message is a technical question, is not a work request, and the queue has room**. Otherwise FORWARD. For details, see [knowledge-and-research](knowledge-and-research.en.md).
+
+## 3. Decisions
+
+| Decision | Meaning |
+|---|---|
+| **LOCAL** | relay posts the answer produced by gate right away with `reply.py --direct` |
+| **QUEUE** | Put in the queue and wake the research routine. The acknowledgement reply can be turned on or off in config (off by default). After research, a local model answers |
+| **FORWARD** | Wake the answer routine via webhook. The payload contains the conversation context, attachment paths and the note `brief` |
+| **SKIP** | Do nothing |
+
+Gate errors, model errors and model server downtime all result in **FORWARD**. This ensures a local model never posts a wrong answer in the agent's place.
+
+## 4. Multiple servers
+
+- The bot is in the **main community server** and in **additional servers**. The config `allowed_guilds` is `"all"` (or a list of allowed servers), and `watch_guild` points to the main server. DMs are ignored.
+- **All allowed servers:** only direct mentions and replies to bot messages are handled (gate, note answers, queue, reply-target context and local replies all work the same way).
+- **Main server only:** passive observation (batching/flush), quiet/no-response interjections, name calls, fast-path signals, research signal collection, and repo modification requests (PRs).
+- When the answer routine is woken from an additional server, it makes **one direct reply** only, and it doesn't accept repo modification PR requests.
+- Payloads and gate logs carry the actual server identifier and name, so the routine knows which server it is.
+- Changing `allowed_guilds` to a list containing only the main server restores the old single-server behavior.

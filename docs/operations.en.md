@@ -1,0 +1,105 @@
+[한국어](operations.md) | **English**
+
+# Operations
+
+## Starting and stopping
+
+Required environment variables: the Discord bot token, the answer routine webhook secret (values are not kept in the documentation). The secret for research wakes is read from a file with mode 600.
+
+```bash
+cd discord-relay
+./start.sh                  # starts only if the watchdog isn't running (needs both environment variables)
+tail -f relay.log
+```
+
+- **Restarting relay only:** kill just the relay.py process, and the watchdog brings it back with the same environment within about 30–50 seconds.
+- **Full restart:** stop both the watchdog and relay, then run `./start.sh`.
+- If the box was replaced or rebooted and the watchdog is gone, run `./start.sh` again from a shell that has the environment variables.
+- The config (`gate_config.json`) is **hot-reloaded**, so most changes don't need a restart.
+- The Python virtual environment can be recreated with `python3 -m venv venv && venv/bin/pip install discord.py requests`.
+
+## Watchdog (`watchdog.sh`)
+Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
+
+## Logs and state
+
+| File | Contents |
+|---|---|
+| `relay.log` (rotated), `relay.stdout`, `watchdog.log` | Process logs. Server identifiers and names are printed on the lines |
+| `gate-log.jsonl` | One line per decision: kind, decision, reason, label, `work_type` (label, source, time), `notes` (file, score, intent, judge), `reply_ref`, `effective_text`, server |
+| `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered, etc. |
+| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | Research wake decisions, name-call decisions, brief records |
+| `usage_notice.log`, `keepawake.log` | Notice script, device suspension detection |
+| Local model logs | Per-model-server logs and keepalive logs |
+
+To investigate a problem, it is usually enough to follow one message's `reason` and stages in `gate-log.jsonl`.
+
+## Tests
+All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`. They send nothing to Discord or webhooks, and state and log files are redirected to a temporary folder. Some use the real local models and take a long time (the intent test takes well over ten minutes).
+
+| Test | What it checks |
+|---|---|
+| `work_req_test.py`, `work_type_test44.py` | Work request rules; FrogNano-4B-2609 work type + strong rules |
+| `info_req_test34.py`, `list_detect_test35.py` | Routing of information and list requests |
+| `queue_test.py` | Full research queue flow (webhooks blocked, fake sending) |
+| `social_banter_test39.py` | Small-talk and identity question answers |
+| `intent_test41.py` | Intent check stage |
+| `reply_target_test42.py`, `identity_guard_test42.py` | Reply-target resolution, identity guard |
+| `guild_test43.py` | Multi-server rules |
+| `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
+| `test_direct.py` | Direct-call path (offline) |
+
+The work type evaluation uses a dataset of real messages labeled by a human (rule-based: 78% → work type model + strong rules: 96%, 127 cases in total. Real work requests wrongly sent to research: 9 → 1 out of 44).
+
+## Rollback
+
+There are two ways.
+1. **Config flags** (no restart needed): see the table below.
+2. **Restoring backups:** every change leaves backups such as `gate.py.bakNN`, `relay.py.bakNN`, `kb_answer.py.bakNN`, `gate_config.json.bakNN` and `README.md.bakNN`. Restart relay after restoring.
+
+| Flag (`gate_config.json`) | When turned off |
+|---|---|
+| `enabled` | Bypass gate entirely — all wakes forwarded as before |
+| `model_gate` | Rules only, everything else FORWARD |
+| `local_reply`, `local_reply_notes`, `local_social_banter` | Local answers / note answers / small talk and identity jokes |
+| `work_type_model` | Work type decided by rules only |
+| `research_queue` | No new queue items (open items are processed to the end) |
+| `note_answer_intent`, `note_answer_context_msgs` | Intent check / conversation context |
+| `reply_target_context`, `identity_guard` | Reply-target resolution / identity routing (the output guard stays) |
+| `mention_only_reply_target`, `research_followup_skip_answered` | Mention-only reply resolution / follow-up duplicate prevention |
+| `name_call`, `wake_brief`, `research_wake` | Name calls / brief / research wake |
+| `allowed_guilds` | Change to a list allowing only the main server for single-server behavior |
+
+Disabling the Gemma 4 12B IT server: create the marker file and stop the server on 8092. Meanwhile, note answers and small-talk answers go to FORWARD.
+
+## History (2026-12)
+Features were added in `bakNN` units at the owner's request.
+
+| Version | Contents |
+|---|---|
+| bak26 | Local-model wake gate (FrogNano-4B-2609), signal-based research wake |
+| bak27 | Name-call detection (calling by name without a mention) |
+| bak28 | Wake brief (note excerpts passed to the answer routine) |
+| bak30 | FrogNano-4B-2609 + Gemma 4 12B IT split: fast decisions by FrogNano-4B-2609, answers and review by Gemma 4 12B IT |
+| bak33–35 | Work requests excluded from local answers; local answers for list and information requests; broader list detection |
+| bak36 | Improved note retrieval (request phrase removal, aliases, abbreviation weights) |
+| bak37–38 | Research queue: local models answer, routines only research. Acknowledgement reply off by default |
+| bak39 | Local answers for small talk and identity questions |
+| bak40 | "정리/추천해줘" ("summarize/recommend") excluded from work requests |
+| bak41 | Conversation context + intent check stage |
+| bak42 | Use the reply target as the question; identity guard and output guard |
+| bak43 | Multiple servers allowed (direct calls and replies only), server identification in logs |
+| bak44 | FrogNano-4B-2609 decides the work type (WORK/RESEARCH) + strong rules |
+| bak45 | **Recent:** mention-only replies use the reply target as the question / prevent duplicate follow-up answers after research (may still be in the process of being applied and verified) |
+
+### Recent change (bak45)
+When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer, the bot checks whether it already answered and skips if so.
+
+### Under evaluation
+Moving the interjection (active remark) decision from rules to FrogNano-4B-2609 is being compared and evaluated on real conversation data. It has not been applied yet.
+
+## Known limitations
+- Under high box load, note answers can take 70–90 seconds.
+- Some small-talk tests give different results on each run (even on failure they fall to FORWARD, which is safe).
+- Channels on additional servers are polled only after the REST fallback has seen them once.
+- The usage notice script and co-author lookup work only for the main server.

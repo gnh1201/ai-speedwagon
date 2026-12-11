@@ -1,3 +1,5 @@
+**한국어** | [English](README.en.md)
+
 # ai-speedwagon
 
 디스코드 봇 **Technical Speedwagon** (닉네임 냥미네이터 / 스피드웨건)의 현재 구성을 정리한 문서 저장소예요.

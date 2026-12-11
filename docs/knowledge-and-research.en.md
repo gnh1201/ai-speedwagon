@@ -1,0 +1,56 @@
+[한국어](knowledge-and-research.md) | **English**
+
+# Knowledge and research
+
+## Knowledge notes
+
+The `knowledge/` folder holds per-topic Markdown notes built up by the research routine (currently around 100).
+- **`INDEX.md`** — one topic per line: `- [topic](file.md) — one-line summary (last updated)`. It is the basis for retrieval and for knowledge list answers.
+- **`research-log.md`** — a log of what the routine researched or corrected, and which notes the answer routine read.
+- **`state.json`** — read positions that remember how far the research routine has read in each channel.
+- Notes record their sources and verification status, and also whether the bot's earlier answers were right or wrong (corrected when an error is found).
+- This repository does not include note contents.
+
+## Retrieval (`kb.py`)
+Retrieval works without a model (about 40 ms for a cold query).
+- Korean bigrams + English word tokens, **BM25** with field weights (file name > title > headings > body, etc.). The index is reloaded when notes change.
+- Confidence is judged by idf-weighted **query coverage** and by the score. Below the threshold, it is a "weak match".
+- Request phrases such as "그간 조사한 거 말해봐" ("tell me what you've researched so far") are filtered out of the query, and there are abbreviation aliases (e.g. ECC ↔ elliptic curve), a file-name field, and weight adjustments for short English abbreviations.
+- `retrieve_file` limits retrieval to one specific note (used for follow-up answers).
+
+## Wake brief
+For direct-call, name-call and follow-up wakes that gate FORWARDs, relay attaches a `brief`: excerpts from up to 3 matching notes (about 1500 characters in total). The answer routine uses these excerpts as a starting point but rechecks time-sensitive content. It only runs retrieval, with no model call (about 2 ms), and on error the wake is forwarded without a brief.
+
+## Note-based local answers (`kb_answer.py`)
+This is stage 6 in [message-flow](message-flow.en.md). Key points:
+- The conversation context (8 messages before, 5 later messages from the same asker) is anonymized (asker/bot/participant A…) with links and mentions masked, and is put into the prompt as "untrusted data".
+- One-sentence intent → 1–2 sentence answer. The first sentence must answer the intent directly (yes/no first).
+- Numbers, dates, versions and names not found in the notes are rejected, as are verification claims such as "확인했어요" ("I've checked") and past dates described in the future tense. Adding widely known, stable background knowledge is allowed.
+- Answers don't use phrases like "according to the notes/memo".
+
+## Research queue lifecycle
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: QUEUE decision
+  pending --> triggered: included in a research wake
+  triggered --> answered: completion recorded + follow-up answer posted from notes
+  triggered --> forwarded: failure · timeout · review failed
+  pending --> forwarded: timeout
+  triggered --> skipped_already_answered: bot already answered in the meantime
+  forwarded --> forward_failed: retries exhausted
+```
+
+1. **Enqueue.** On a QUEUE decision, relay appends an item to `research-queue.jsonl` (question text, channel and message identifiers, status, etc.). The question stores the **effective text** after reply-target resolution.
+2. **Deduplication.** The same message is the same item. If an open item with the same normalized text, or with a token Jaccard similarity ≥ 0.85, exists recently (6 hours by default), the new item is linked as `dup_of`; it is not researched separately and finishes together with the representative item.
+3. **Trigger.** `research_queue_loop` runs a tick every 15 seconds and sends items that haven't been triggered yet to the research routine in **a single wake**. There is a per-hour limit (4 by default) and a minimum gap (120 seconds by default), and failed attempts count toward the limit. Ordinary signal-based wakes also carry queue information and process items.
+4. **Research.** The routine investigates, writes notes, and appends one line `{id, status: done|failed, note_path, done_at}` to `research-done.jsonl` (for the same id, the last line is valid). The routine only reads the queue file.
+5. **Follow-up answer.** When relay detects completion, it limits retrieval to that **one note**, writes an answer with Gemma 4 12B IT (same rules, intent and judge), and posts it **as a reply to the original question**. The context is fetched again from the latest conversation at that moment.
+6. **Failure handling.** On research failure, missing note, judge FAIL, posting failure, or a 2-hour timeout, the item is forwarded to the answer routine (up to 3 retries).
+7. **Preventing double answers.** Right before the follow-up answer, right before posting (Gemma 4 12B IT takes 70–90 seconds), and right before every FORWARD fallback, relay reads the later channel messages to check **whether the bot already answered the question** (a reply to the question, a reply to a reply to the question, or a sufficiently long non-reply message mentioning the asker; acknowledgement replies excluded). If it did, the item ends as `skipped_already_answered`. If the check itself fails, it proceeds as before.
+
+## Configuration (not secret)
+`research_queue` (on/off), `research_queue_on` (list of reasons that send a message to the queue), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`.
+
+## Signal-based research wake (`research_gate.py`)
+Separately from the queue, new messages in the watched channels are collected in a buffer and checked about every 5 minutes. Greetings, thanks, laughter and very short posts are discarded; links, code, technical terms, versions, incidents, careers and product names are treated as worth researching. Ambiguous cases are decided YES/NO by FrogNano-4B-2609, and on a model error, a post with 20 or more meaningful characters passes. The research routine is woken only when there is something to research (at least 5 minutes between wakes), and the secret is read from a file at call time and never logged. This buffer is independent of the answer gate.

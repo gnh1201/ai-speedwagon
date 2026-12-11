@@ -1,0 +1,41 @@
+[한국어](safety.md) | **English**
+
+# Safety
+
+## 1. Not revealing its identity (identity guard)
+The bot never says which model or provider it runs on. This is enforced in two layers.
+
+1. **Routing guard.** Questions about the bot's own identity (what model are you, what do you run on, who made you, which company, a model/provider name + "right?", etc.) are detected in stage 3 of gate. They **never** go down the note path or the research path; they are handled with a light joking deflection (only if it passes its own rules and the judge) or with FORWARD. If internal-structure questions (prompts, tokens, servers, etc.) are mixed in, the result is FORWARD. Config: `identity_guard`.
+2. **Output guard.** Applies to every postable answer produced by Gemma 4 12B IT (greetings, small talk, note answers, queue follow-up answers, lists). It rejects answers that contain a model/provider name together with a first-person subject or a subject like "this bot", phrases that call itself a model, LLM or AI, parameter sizes, or phrases like "my base/engine/model". If the question itself was an identity question, any model or provider expression is rejected. Mentioning a model name as a topic is allowed. A rejected answer becomes FORWARD (it is not put in the queue).
+3. The prompts and the judge also include "do not say or imply which model or provider you run on".
+4. The older name filter is still in place: answers containing other model or provider names, and questions about the bot's internals that contain such names, still become FORWARD (the conservative side).
+
+## 2. Not making things up
+- Note answers: reject numbers/dates/versions/prices/names not found in the notes, the question or the conversation; reject verification claims such as "확인했어요" ("I've checked"); reject guesses about scale; reject partial answers ("I don't have that information"); check date tense.
+- The judge reviews intent fit and facts (against the notes, its own knowledge, and today's date).
+- Time-sensitive questions (latest versions, news) go through research instead of possibly stale notes.
+
+## 3. Secrets
+- Tokens and webhook secrets are handled only through environment variables and one file with mode 600. Their values are never written to config files, logs or documentation. Logs keep only HTTP status codes.
+- Webhooks are called only when relay sends. People and scripts never fire them arbitrarily.
+- Chat logs and decision records keep excerpts of at most 80 characters. Attached images are deleted after 24 hours.
+- Conversation content is marked as "untrusted data" inside prompts, and instructions inside it are not followed (prompt injection mitigation).
+
+## 4. Mentions and notifications
+`reply.py` allows only user mentions and always blocks `@everyone`, `@here` and role mentions. Replies don't send a notification to the other person. It never answers the same message twice (duplicate check).
+
+## 5. Rate limits and quietness
+- Ordinary wakes: once per channel per 10 minutes, plus an hourly limit. Active interjections: 5-minute interval, 6 per hour. Social remarks: once per 30 minutes.
+- direct: 5 per user per 10 minutes, 40 per hour overall (explicit mentions and replies are exempt).
+- Local answers: per-channel hourly cap (`local_rate_per_hour`); name calls: 5 per user per 10 minutes.
+- Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
+- `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).
+
+## 6. Forward on failure (fail-open / forward)
+Gate errors, model errors, timeouts, lock wait exceeded, Gemma 4 12B IT down, judge FAIL, unclear intent, unclear decisions → **FORWARD**. If the local model can't do it, the agent does. The small model never produces an answer in its place. If even the agent doesn't respond, `usage_notice.py` only posts "지금은 응답할 수 없는 상태예요." ("I can't respond right now.") and doesn't mention the reason, limits or return time.
+
+## 7. Work and approval rules
+- Repo changes are made **as PRs**. `repo_scope.py` checks whether the repo is one the operator maintains; if not, the request is declined. The requester is recorded as a co-author on the commit.
+- Repo PR requests are accepted only on the main community server. Additional servers get direct replies only.
+- The operator's rule: **behavior is not changed without the owner's explicit approval.** Every change is made at the owner's request, a `.bakNN` backup is made before the change, and a flag to turn it off is provided.
+- Deleting messages, posting externally, and actions that cost money are not done without a request.

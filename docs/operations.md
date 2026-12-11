@@ -1,3 +1,5 @@
+**한국어** | [English](operations.en.md)
+
 # Operations / 운영
 
 ## 시작과 중지
