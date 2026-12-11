@@ -1,0 +1,96 @@
+# Architecture / 구성 요소
+
+## 개요
+
+```
+discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
+├─ relay.py                     # 디스코드 게이트웨이 클라이언트, 신호 판정, 배치, 웹훅 POST, 큐 루프
+├─ gate.py                      # decide(): 규칙 + FrogNano + gemma 판단
+├─ kb.py / kb_answer.py         # 노트 검색(BM25) / 노트 기반 답변 생성·검수
+├─ research_gate.py             # 리서치 웨이크 판단과 POST
+├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
+├─ name_call.py                 # 이름 호출 판단 (FrogNano YES/NO)
+├─ prefilter.py                 # 기술 신호 정규식
+├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
+├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
+├─ start.sh, watchdog.sh, keepawake.sh
+├─ gate_config.json             # 핫 리로드 설정
+├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
+└─ tmp/                         # 테스트와 평가 스크립트
+local-llm/
+├─ run-llama.sh                 # FrogNano 서버 기동 (watchdog이 호출)
+├─ run-gemma.sh                 # gemma 서버 기동
+└─ models/                      # GGUF 모델 파일
+```
+
+## 구성 요소
+
+### relay (`relay.py`)
+discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content).
+- 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 90초 / 15개 / 5분 중 먼저 오는 것).
+- 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
+- 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관).
+- 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
+- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초 폴링), 이미지 정리, 하트비트 기록.
+- REST 폴러가 게이트웨이가 놓친 메시지를 보완해요.
+
+### gate (`gate.py`)
+`decide(kind, target, recent, now, extra, bot_id)`가 진입점이에요. 동기 함수이고 예외를 던지지 않아요(오류는 FORWARD).
+설정은 `gate_config.json`을 mtime으로 다시 읽어요(재시작 불필요). 판단 단계는 [message-flow](message-flow.md) 참고.
+
+### 로컬 모델 서버 (llama.cpp)
+| 서버 | 포트 | 모델 | 용도 |
+|---|---|---|---|
+| FrogNano | 127.0.0.1:8091 | FrogNano-4B, Q4_K_M | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
+| gemma | 127.0.0.1:8092 | gemma 12B (QAT q4_0) | 답변 작성, 의도 확인, judge. `nice`로 우선순위를 낮춤 |
+
+- 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, 프롬프트 캐시를 작게 제한해서 메모리 폭주를 막아요.
+- FrogNano 호출은 `_llm_lock`, gemma 호출은 별도의 `_answer_lock`을 써요. 그래서 gemma가 느려도 이름 호출 판단은 기다리지 않아요.
+- gemma가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano에 대신 시키지 않고 에이전트에게 넘겨요.
+- gemma 끄기: 표식 파일을 만들면 기동 스크립트가 서버를 띄우지 않아요.
+- 각 서버는 워치독이 30초마다 `run-*.sh`를 호출해서 살아 있게 해요.
+
+### 지식 베이스 (`knowledge/`, `kb.py`, `kb_answer.py`)
+리서치 루틴이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+
+### 리서치 대기열 (`research_queue.py`)
+노트에 없는 기술 질문을 줄 세워 두고 리서치 루틴을 깨우고, 끝나면 로컬 모델이 후속 답변을 달아요.
+
+### 루틴 (에이전트 시스템)
+에이전트 시스템이 실행하는 자동 실행 작업이에요. 이 봇에는 세 개가 있어요.
+
+1. **답변 루틴** — relay 웹훅으로 깨어나요. 대화 맥락과 `brief`(노트 발췌)를 읽고, `reply.py`로 답글을 올려요. 레포 수정 요청은 PR로 처리해요(메인 커뮤니티 서버만). 추가 서버에서는 직접 답글만 해요.
+2. **신호 기반 리서치 루틴** — 리서치할 만한 신호가 있을 때만 웹훅으로 깨어나요. 대기열 질문과 채팅에서 나온 기술 주제를 조사해 `knowledge/` 노트로 정리하고, `state.json`에 채널별 커서를 저장해요.
+3. **90분 주기 리서치 갱신 루틴** — 시간 기준으로 돌면서 기존 노트가 오래되었는지 확인하고 보강해요.
+
+루틴은 relay와 **파일로만** 약속을 맺어요(대기열 파일은 relay 소유, 완료 파일은 루틴이 추가). 서로의 내부를 몰라도 돼요.
+
+### 워치독 (`watchdog.sh`)
+30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트와 로컬 모델 서버, keepawake를 함께 살려 둬요. `start.sh`는 워치독이 없을 때만 띄워요.
+
+### 보조 스크립트
+- `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.
+- `history.py` — 채널 최근 메시지 조회(첨부 포함).
+- `typing_indicator.py` — 처리 중 "입력 중" 표시.
+- `usage_notice.py` — 답변 루틴이 15분 넘게 응답하지 못한 직접 호출에 "지금은 응답할 수 없는 상태예요."라고만 알려요(모델 없음). gate가 일부러 건너뛴 메시지는 제외해요.
+- `repo_scope.py` — 요청된 레포가 운영자가 관리하는 레포인지(그리고 보관 상태가 아닌지) 확인해요.
+- `coauthor.py` — PR 커밋에 요청자를 공동 작성자로 남기는 트레일러를 만들어요.
+
+## 데이터 파일 (런타임, 저장소에는 없음)
+
+| 파일 | 주인 | 내용 |
+|---|---|---|
+| `gate_config.json` | 사람 | gate·큐·가드 설정 (핫 리로드) |
+| `gate-log.jsonl` | relay | 판단 기록: 결정, 이유, 라벨, 작업 유형, 노트 답변 정보, 서버 이름 |
+| `gate_skipped.json` | relay | gate가 로컬에서 처리해 안내 스크립트가 건너뛸 메시지 |
+| `research_buffer.json`, `research_state.json` | relay | 리서치 신호 버퍼, 마지막 웨이크 시각 |
+| `research-queue.jsonl` | relay (루틴은 읽기만) | 대기열 항목과 상태 |
+| `research-done.jsonl` | 리서치 루틴 (추가만) | 항목 완료/실패 기록 |
+| `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
+| `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
+| `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
+| `heartbeat` | relay | 워치독이 읽는 생존 신호 |
+| `knowledge/**` | 리서치 루틴 | 노트, 목차, 리서치 로그, 커서 |
+
+## 비밀 정보
+봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요.

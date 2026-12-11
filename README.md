@@ -1,0 +1,71 @@
+# ai-speedwagon
+
+디스코드 봇 **Technical Speedwagon** (닉네임 냥미네이터 / 스피드웨건)의 현재 구성을 정리한 문서 저장소예요.
+Documentation of how the Technical Speedwagon Discord bot is put together today. 코드가 아니라 **구조와 동작 원리** 문서예요.
+
+## 이 봇은 무엇인가 / What it is
+
+기술 커뮤니티 디스코드 서버에서 돌아가는 봇이에요. 멘션이나 답장으로 부르면 답하고, 기술 대화가 올라오면 필요할 때만 끼어들어요.
+핵심 아이디어는 **역할 분담**이에요.
+
+| 역할 | 맡는 쪽 | 하는 일 |
+|---|---|---|
+| 빠른 판단 | 로컬 소형 모델 **FrogNano-4B (Q4_K_M)** | 메시지 분류(SOCIAL/TECH/HARD), 작업 유형(WORK/RESEARCH), 이름 호출, 리서치 필요 여부 |
+| 답변 작성 | 로컬 모델 **gemma** (12B, QAT q4_0) | 노트 기반 짧은 답변, 인사·잡담 답변, 답변 검수(judge) |
+| 작업·리서치 | 프론티어 모델 기반 **에이전트 시스템** (루틴) | 도구가 필요한 작업, 레포 수정 PR, 웹 리서치, 지식 노트 작성 |
+
+## 설계 목표 / Design goals
+
+1. **싸고 빠르게.** 흔한 질문은 로컬 모델이 지식 노트를 보고 바로 답해요. 에이전트는 꼭 필요할 때만 깨워요.
+2. **일은 에이전트가, 말은 로컬이.** 도구·파일·레포 작업은 에이전트가 하고, 설명·비교·추천 같은 말로 끝나는 질문은 리서치 후 로컬 모델이 답해요.
+3. **정체를 말하지 않아요.** 봇은 자기가 어떤 모델·제공사 위에서 도는지 말하지 않아요. 질문 라우팅과 출력 필터 두 겹으로 막아요.
+4. **안전하게 실패해요.** 로컬 모델이 죽었거나 느리거나 판단이 애매하면, 답을 만들어내지 않고 에이전트에게 넘겨요(fail-open / forward).
+5. **조용해요.** 한 채널에서 말이 많아지지 않도록 속도 제한과 중복 방지를 여러 겹 둬요.
+6. **되돌릴 수 있어요.** 대부분의 기능이 설정 파일의 플래그 하나로 꺼지고, 변경마다 백업(`.bakNN`)을 남겨요.
+
+## 한눈에 보는 구조 / Architecture
+
+```mermaid
+flowchart LR
+  D[Discord 게이트웨이] --> R[relay<br/>메시지 수집·신호 판정]
+  R --> G[gate.decide<br/>규칙 + FrogNano + gemma]
+  G -->|LOCAL| P[reply.py<br/>디스코드에 답글]
+  G -->|QUEUE| Q[(research queue)]
+  G -->|FORWARD| W[웹훅]
+  W --> A[답변 루틴<br/>에이전트 시스템]
+  A --> P
+  Q --> RR[리서치 루틴<br/>에이전트 시스템]
+  S[신호 기반 리서치 웨이크] --> RR
+  H[90분 주기 리서치 갱신 루틴] --> K
+  RR --> K[(knowledge/ 노트)]
+  K --> G
+  RR -->|research-done| R
+  R -->|노트로 후속 답변| P
+  F[FrogNano :8091] <--> G
+  M[gemma :8092] <--> G
+```
+
+## 메시지 흐름 요약 / Message flow in brief
+
+1. relay가 디스코드 메시지를 받아 **신호**(멘션/답장, 이름 호출, 기술 질문 …)를 판정해요.
+2. 에이전트를 깨우기 전에 **gate**가 먼저 봐요. 규칙 → 정체성 가드 → FrogNano 분류 → FrogNano 작업 유형 → gemma 노트 답변(+의도 확인+judge) 순서예요.
+3. 결과는 **LOCAL**(로컬 모델이 바로 답), **QUEUE**(리서치 후 로컬 모델이 이어서 답), **FORWARD**(에이전트에게 전달), **SKIP**(아무것도 안 함) 중 하나예요.
+4. 리서치는 별도 루틴이 지식 노트로 쌓고, 끝나면 relay가 그 노트로 원래 질문에 후속 답변을 달아요.
+
+## 문서 / Docs
+
+- [docs/architecture.md](docs/architecture.md) — 구성 요소, 포트, 데이터 파일
+- [docs/message-flow.md](docs/message-flow.md) — 신호, gate 단계, 결정, 답장 대상 처리, 다중 서버 규칙
+- [docs/knowledge-and-research.md](docs/knowledge-and-research.md) — 지식 노트, 검색, 리서치 대기열, 후속 답변
+- [docs/safety.md](docs/safety.md) — 정체성 가드, 출력 가드, 비밀 정보, 속도 제한, 승인 규칙
+- [docs/operations.md](docs/operations.md) — 시작/중지, 워치독, 로그, 테스트, 롤백, 버전 이력
+
+## 표기 / Naming
+
+로컬 모델(FrogNano, gemma)과 llama.cpp 서버는 실제 이름으로 적어요. 호스팅되는 쪽은 "프론티어 모델", "에이전트 시스템", "루틴(자동 실행 작업)"처럼 일반 용어로만 적어요.
+Local models are named as they are; the hosted side is described generically.
+
+## 범위 / Scope
+
+이 저장소에는 소스 코드, 토큰, 웹훅 주소, 서버·사용자 식별자, 대화 원문, 실제 지식 노트 내용이 들어 있지 않아요.
+No source, secrets, webhook URLs, IDs, chat logs or note contents are included.

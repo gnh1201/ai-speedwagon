@@ -1,0 +1,103 @@
+# Operations / 운영
+
+## 시작과 중지
+
+필요한 환경 변수: 디스코드 봇 토큰, 답변 루틴 웹훅 시크릿(값은 문서에 두지 않아요). 리서치 웨이크용 시크릿은 권한 600 파일에서 읽어요.
+
+```bash
+cd discord-relay
+./start.sh                  # 워치독이 없을 때만 띄움 (두 환경 변수 필요)
+tail -f relay.log
+```
+
+- **relay만 재시작:** relay.py 프로세스만 종료하면 워치독이 약 30~50초 안에 같은 환경으로 다시 띄워요.
+- **전체 재시작:** 워치독과 relay를 모두 종료한 뒤 `./start.sh`.
+- 박스가 교체·재부팅되어 워치독이 사라졌다면 환경 변수가 있는 셸에서 `./start.sh`를 다시 실행해요.
+- 설정(`gate_config.json`)은 **핫 리로드**라서 대부분 재시작이 필요 없어요.
+- 파이썬 가상환경은 `python3 -m venv venv && venv/bin/pip install discord.py requests`로 다시 만들 수 있어요.
+
+## 워치독 (`watchdog.sh`)
+30초마다: relay 프로세스 확인 + `heartbeat` 파일이 180초 넘게 낡았으면 종료 후 재시작 → 사용량 안내 스크립트 확인 → 로컬 모델 서버 기동 스크립트 호출(FrogNano :8091, gemma :8092) → keepawake 확인. `keepawake.sh`는 기기가 멈췄던 시간 공백을 로그로 남겨요.
+
+## 로그와 상태
+
+| 파일 | 내용 |
+|---|---|
+| `relay.log` (순환), `relay.stdout`, `watchdog.log` | 프로세스 로그. 서버 식별자와 이름이 줄에 찍힘 |
+| `gate-log.jsonl` | 판단 한 건당 한 줄: kind, 결정, 이유, 라벨, `work_type`(라벨·출처·시간), `notes`(파일·점수·의도·judge), `reply_ref`, `effective_text`, 서버 |
+| `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered 등 |
+| `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단, 브리프 기록 |
+| `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
+| 로컬 모델 로그 | 모델 서버별 로그와 keepalive 로그 |
+
+문제 추적은 보통 `gate-log.jsonl`에서 메시지 하나의 `reason`과 단계를 따라가면 돼요.
+
+## 테스트
+모두 프로젝트 루트에서 `PYTHONPATH=. venv/bin/python tmp/<파일>`로 실행해요. 디스코드·웹훅으로는 아무것도 보내지 않고, 상태·로그 파일은 임시 폴더로 돌려요. 일부는 실제 로컬 모델을 써서 오래 걸려요(의도 테스트는 십수 분).
+
+| 테스트 | 확인하는 것 |
+|---|---|
+| `work_req_test.py`, `work_type_test44.py` | 작업 요청 규칙, FrogNano 작업 유형 + 강한 규칙 |
+| `info_req_test34.py`, `list_detect_test35.py` | 정보·목록 요청 라우팅 |
+| `queue_test.py` | 리서치 대기열 전체 흐름 (웹훅 차단, 가짜 전송) |
+| `social_banter_test39.py` | 잡담·정체성 질문 답변 |
+| `intent_test41.py` | 의도 확인 단계 |
+| `reply_target_test42.py`, `identity_guard_test42.py` | 답장 대상 해석, 정체성 가드 |
+| `guild_test43.py` | 다중 서버 규칙 |
+| `mention_reply_test45.py` | 멘션만 있는 답장, 이중 답변 방지 |
+| `test_direct.py` | 직접 호출 경로 (오프라인) |
+
+작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
+
+## 롤백 / Rollback
+
+두 가지 방법이 있어요.
+1. **설정 플래그** (재시작 불필요): 아래 표.
+2. **백업 복원:** 변경 때마다 `gate.py.bakNN`, `relay.py.bakNN`, `kb_answer.py.bakNN`, `gate_config.json.bakNN`, `README.md.bakNN` 같은 백업을 남겨요. 복원 후 relay를 재시작해요.
+
+| 플래그 (`gate_config.json`) | 끄면 |
+|---|---|
+| `enabled` | gate 전체 우회 — 예전처럼 모든 웨이크 전달 |
+| `model_gate` | 규칙만 사용, 나머지는 FORWARD |
+| `local_reply`, `local_reply_notes`, `local_social_banter` | 로컬 답변 / 노트 답변 / 잡담·정체성 농담 |
+| `work_type_model` | 작업 유형을 규칙으로만 판단 |
+| `research_queue` | 새 대기열 항목 없음 (열린 항목은 끝까지 처리) |
+| `note_answer_intent`, `note_answer_context_msgs` | 의도 확인 / 대화 맥락 |
+| `reply_target_context`, `identity_guard` | 답장 대상 해석 / 정체성 라우팅 (출력 가드는 유지) |
+| `mention_only_reply_target`, `research_followup_skip_answered` | 멘션만 있는 답장 해석 / 후속 답변 중복 방지 |
+| `name_call`, `wake_brief`, `research_wake` | 이름 호출 / 브리프 / 리서치 웨이크 |
+| `allowed_guilds` | 메인 서버만 허용하는 목록으로 바꾸면 단일 서버 동작 |
+
+gemma 서버 끄기: 표식 파일을 만들고 8092 서버를 종료해요. 그 사이 노트 답변·잡담 답변은 FORWARD로 가요.
+
+## 버전 이력 / History (2026-12)
+기능은 소유자의 요청에 따라 `bakNN` 단위로 추가됐어요.
+
+| 버전 | 내용 |
+|---|---|
+| bak26 | 로컬 모델 웨이크 게이트(FrogNano), 신호 기반 리서치 웨이크 |
+| bak27 | 이름 호출 판단 (멘션 없이 이름으로 부르기) |
+| bak28 | 웨이크 브리프 (노트 발췌를 답변 루틴에 전달) |
+| bak30 | FrogNano + gemma 분리: 빠른 판단은 FrogNano, 답변·검수는 gemma |
+| bak33–35 | 작업 요청은 로컬 답변 제외, 목록·정보 요청 로컬 답변, 목록 감지 확대 |
+| bak36 | 노트 검색 개선 (요청 문구 제거, 별칭, 약어 가중치) |
+| bak37–38 | 리서치 대기열: 로컬 모델이 답하고 루틴은 리서치만. 확인 답글 기본 끔 |
+| bak39 | 잡담·정체성 질문 로컬 답변 |
+| bak40 | "정리/추천해줘"는 작업 요청에서 제외 |
+| bak41 | 대화 맥락 + 의도 확인 단계 |
+| bak42 | 답장 대상을 질문으로 사용, 정체성 가드와 출력 가드 |
+| bak43 | 여러 서버 허용(직접 호출·답장만), 서버 식별 로깅 |
+| bak44 | FrogNano가 작업 유형(WORK/RESEARCH) 판단 + 강한 규칙 |
+| bak45 | **최근:** 멘션만 있는 답장은 답장 대상을 질문으로 / 리서치 후 후속 답변 중복 방지 (적용·검증 진행 중일 수 있어요) |
+
+### 최근 변경 설명 (bak45)
+한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변 전에 봇이 이미 답했는지 확인해 건너뛰어요.
+
+### 평가 중인 것
+끼어들기(능동 발언) 판단을 규칙에서 FrogNano로 옮기는 안을 실제 대화 데이터로 비교 평가하는 중이에요. 아직 적용되지 않았어요.
+
+## 알려진 한계
+- 박스 부하가 높으면 노트 답변이 70~90초까지 걸려요.
+- 일부 잡담 테스트는 실행마다 결과가 달라요(실패해도 FORWARD 쪽이라 안전).
+- 추가 서버의 채널은 REST 폴백이 한 번 본 뒤에야 폴링해요.
+- 사용량 안내 스크립트와 공동 작성자 조회는 메인 서버 전용이에요.
