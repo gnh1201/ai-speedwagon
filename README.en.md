@@ -36,9 +36,9 @@ flowchart LR
   G -->|FORWARD| W[webhook]
   W --> A[Answer routine<br/>agent system]
   A --> P
-  Q --> RR[Research routine<br/>agent system]
+  Q --> RR[Research job<br/>supplementary frontier model]
   S[Signal-based research wake] --> RR
-  H[15-minute research refresh routine] --> K
+  H[15-minute research refresh job] --> RR
   RR --> K[(knowledge/ notes)]
   K --> G
   RR -->|research-done| R

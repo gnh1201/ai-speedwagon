@@ -37,9 +37,9 @@ flowchart LR
   G -->|FORWARD| W[웹훅]
   W --> A[답변 루틴<br/>에이전트 시스템]
   A --> P
-  Q --> RR[리서치 루틴<br/>에이전트 시스템]
+  Q --> RR[리서치 작업<br/>보조 프론티어 모델]
   S[신호 기반 리서치 웨이크] --> RR
-  H[15분 주기 리서치 갱신 루틴] --> K
+  H[15분 주기 리서치 갱신 작업] --> RR
   RR --> K[(knowledge/ 노트)]
   K --> G
   RR -->|research-done| R

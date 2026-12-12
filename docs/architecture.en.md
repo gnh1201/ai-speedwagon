@@ -77,14 +77,14 @@ Inside relay, a coroutine stamps the loop every 0.5 s and a separate thread watc
 ### Research queue (`research_queue.py`)
 Queues technical questions that the notes don't cover, wakes the research routine, and once research is done, a local model posts a follow-up answer.
 
-### Routines (agent system)
-Routines are automated tasks run by the agent system. This bot has three.
+### Routines and research jobs
+Answers are handled by an agent-system routine; since bak62, research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.
 
 1. **Answer routine** — woken by the relay webhook. It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
-2. **Signal-based research routine** — woken by webhook only when there is a signal worth researching. It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
-3. **15-minute research refresh routine** — runs every 15 minutes. It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
+2. **Signal-based research job** (supplementary frontier model since bak62, `run.py signal`) — relay starts it in the background as soon as there is a signal worth researching or a question enters the queue (no webhook). It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
+3. **15-minute research refresh job** (supplementary frontier model since bak62, `run.py scheduled`) — `scheduler.sh`, kept alive by the watchdog, runs it every 15 minutes. A script first does a cheap check of the queue and of notes due for a refresh; when there is nothing to do it exits without calling the model. Otherwise It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
 
-The routines coordinate with relay **only through files** (the queue file belongs to relay; the routine appends to the completion file). Neither needs to know the other's internals.
+Only one research job runs at a time (file lock); a signal that arrives during a run is not dropped but kept and run once more afterwards. Time limits are 15 minutes for signal runs and 10 for scheduled runs; each run is recorded in `runs.jsonl` with its full output in `logs/`. The routine and the research jobs coordinate with relay **only through files** (the queue file belongs to relay; the research job appends to the completion file). Neither needs to know the other's internals.
 
 ### Watchdog (`watchdog.sh`)
 Every 30 seconds it checks the relay process and its heartbeat. If the process is gone or the heartbeat hasn't been updated for more than 180 seconds, it restarts relay, and it also keeps the usage notice script, the local model servers and keepawake alive. `start.sh` starts the watchdog only if it isn't already running.

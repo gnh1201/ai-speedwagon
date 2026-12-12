@@ -48,7 +48,7 @@ stateDiagram-v2
 
 1. **적재.** QUEUE 결정이면 relay가 `research-queue.jsonl`에 항목을 추가해요(질문 텍스트, 채널·메시지 식별자, 상태 등). 질문에는 답장 대상 해석이 반영된 **유효 텍스트**가 들어가요.
 2. **중복 제거.** 같은 메시지는 같은 항목. 같은 정규화 텍스트나 토큰 자카드 유사도 ≥ 0.85인 열린 항목이 최근(기본 6시간) 있으면 `dup_of`로 연결돼서 따로 조사하지 않고, 대표 항목이 끝날 때 함께 끝나요.
-3. **트리거.** `research_queue_loop`가 15초마다 틱을 돌려, 아직 트리거되지 않은 항목을 **한 번의 웨이크**로 리서치 루틴에 보내요. 시간당 횟수(기본 4)와 최소 간격(기본 120초)이 있고, 실패한 시도도 횟수에 포함돼요. 일반 신호 기반 웨이크도 대기열 정보를 함께 실어 항목을 처리해요.
+3. **트리거.** `research_queue_loop`가 15초마다 틱을 돌려, 아직 트리거되지 않은 항목을 **한 번의 웨이크**로 리서치 루틴에 보내요. 시간당 횟수(기본 4)와 최소 간격(기본 120초)이 있고, 실패한 시도도 횟수에 포함돼요. 일반 신호 기반 웨이크도 대기열 정보를 함께 실어 항목을 처리해요. bak62부터 웨이크는 웹훅이 아니라 이 서버의 보조 프론티어 모델 작업(`run.py signal`)을 백그라운드로 바로 실행해요(`research_backend`: `local`).
 4. **리서치.** 루틴이 조사해 노트를 쓰고 `research-done.jsonl`에 `{id, status: done|failed, note_path, done_at}` 한 줄을 추가해요(같은 id는 마지막 줄이 유효). 루틴은 대기열 파일을 읽기만 해요.
 5. **후속 답변.** relay가 완료를 감지하면 그 **노트 하나**로 검색 범위를 제한해 Gemma 4 12B IT로 답을 쓰고(같은 규칙·의도·judge), **원래 질문에 답장**으로 올려요. 맥락은 그 시점의 최신 대화를 다시 가져와서 써요.
 6. **실패 처리.** 리서치 실패, 노트 없음, judge FAIL, 게시 실패, 2시간 타임아웃이면 답변 루틴에 FORWARD해요(최대 3회 재시도).
@@ -61,7 +61,7 @@ stateDiagram-v2
 `research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`, `fact_rule_research_first`.
 
 ## 신호 기반 리서치 웨이크 (`research_gate.py`)
-대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 루틴을 깨우고(웨이크 간 최소 5분), 시크릿은 호출 시점에 파일에서 읽어 로그에 남기지 않아요. 이 버퍼는 답변 게이트와 독립이에요.
+대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 작업을 실행해요(웨이크 간 최소 5분). bak62부터는 웹훅 대신 보조 프론티어 모델 작업을 백그라운드로 띄우고, 한 번에 하나만 돌며 실행 중에 온 웨이크는 합쳐서 끝난 뒤 한 번 더 실행해요. 이 버퍼는 답변 게이트와 독립이에요.
 
 ## 축적 검색 저장소 (`search_store.py`, bak54)
 - Perplexity Search API 결과는 모두 `/workspace/discord-relay/search-store/`에 쌓여요. `store.sqlite3`(검색어, 결과는 URL 기준 하나로 합침, 검색어-결과 연결)와 `searches.jsonl`(API 검색어 한 줄씩: 시간, 검색어, 메시지 해시, URL, 제목)이에요. 원래 메시지 식별자는 저장하지 않고 단방향 해시만 남겨요.
