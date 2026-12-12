@@ -20,6 +20,9 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ prefilter.py                 # 기술 신호 정규식
 ├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
+├─ code_request.py              # 코드 요청 탐지 정규식, 모델 호출 없음 (bak66)
+├─ routine_webhook.py           # 답변 루틴 웹훅 호출과 마지막 결과 기록 (비밀은 환경 변수에서만)
+├─ frontier/                    # 보조 프론티어 모델 풀 (bak63): pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # 핫 리로드 설정
@@ -40,7 +43,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
 - 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관).
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
-- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초 폴링), 이미지 정리, 하트비트 기록.
+- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초 폴링), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 대체 큐 확인, bak66).
 - REST 폴러가 게이트웨이가 놓친 메시지를 보완해요.
 
 ### gate (`gate.py`)
@@ -79,9 +82,9 @@ relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지�
 노트에 없는 기술 질문을 줄 세워 두고 리서치 작업을 실행하고, 끝나면 로컬 모델이 후속 답변을 달아요.
 
 ### 루틴과 리서치 작업
-답변은 에이전트 시스템의 루틴이 맡고, 리서치는 bak62부터 이 서버에서 직접 도는 **보조 프론티어 모델** 작업이 맡아요. 셋 다 같은 파일 약속을 따라요.
+FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고(bak63) 에이전트 시스템의 루틴이 대체하며, 리서치는 bak62부터 이 서버에서 직접 도는 **보조 프론티어 모델** 작업이 맡아요. 셋 다 같은 파일 약속을 따라요.
 
-1. **답변 루틴** — relay 웹훅으로 깨어나요. **지금은 사용량 소진으로 멈춰 있어요(2026-12-12 21:11 KST부터, 웹훅이 HTTP 400으로 거부).** 대화 맥락과 `brief`(노트 발췌)를 읽고, `reply.py`로 답글을 올려요. 레포 수정 요청은 PR로 처리해요(메인 커뮤니티 서버만). 추가 서버에서는 직접 답글만 해요.
+1. **답변 루틴** — FORWARD는 먼저 보조 프론티어 모델 풀이 맡고, 풀이 못 맡을 때 relay가 웹훅(`routine_webhook.py`)으로 루틴을 깨워요. **루틴은 2026-12-12 21:11 KST부터 한동안 사용량 소진으로 웹훅이 HTTP 400으로 거부했어요.** 대화 맥락과 `brief`(노트 발췌)를 읽고, `reply.py`로 답글을 올려요. 레포 수정 요청은 PR로 처리해요(메인 커뮤니티 서버만). 추가 서버에서는 직접 답글만 해요.
 2. **신호 기반 리서치 작업** (bak62부터 보조 프론티어 모델, `run.py signal`) — 리서치할 만한 신호가 있거나 대기열에 질문이 들어오면 relay가 백그라운드로 바로 실행해요(웹훅 없음). 대기열 질문과 채팅에서 나온 기술 주제를 조사해 `knowledge/` 노트로 정리하고, `state.json`에 채널별 커서를 저장해요.
 3. **45분 주기 리서치 갱신 작업** (bak62부터 보조 프론티어 모델, `run.py scheduled`) — watchdog가 살려 두는 `scheduler.sh`가 45분마다 실행해요(bak67, `research_scheduled_interval_s` 2700). 먼저 스크립트가 대기열과 갱신 대상 노트를 싸게 확인하고, 할 일이 없으면 모델을 부르지 않고 끝나요. 할 일이 있으면 먼저 대기열에 남은 질문을 처리하고, 이어서 최근 5시간 안에 실제로 읽힌 노트(답변 루틴의 `참조` 기록, 로컬 노트 답변 조회)만 골라 내용이 오래되었는지 확인하고 보강해요. 15분 안에 수정됐거나 갱신한 지 60분이 안 된 노트는 건너뛰고, 한 번에 최대 2개만 갱신해요. 대상이 없으면 바로 끝나요.
 
@@ -111,6 +114,7 @@ relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지�
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
 | `interject-log.jsonl` | relay | 끼어들기 판단 (확률, 결정, 규칙 비교, 대체 이유) |
+| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | 풀, relay | 모델별 사용률·쿨다운, 선택 기록, 코드 요청 로컬 대체 큐, 마지막 루틴 전달 결과(상태 코드와 시각만), 실행별 전체 출력 (bak63, bak66) |
 | `search-store/**` | relay, 페이지 작업 | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |

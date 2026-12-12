@@ -20,6 +20,9 @@ discord-relay/                  # project layout (relative paths)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ prefilter.py                 # regexes for technical signals
 ├─ reply.py                     # post replies (duplicate and cooldown protection)
+├─ code_request.py              # code-request detector (regexes, no model call) (bak66)
+├─ routine_webhook.py           # answer routine webhook POST and last-result record (secret only from the environment)
+├─ frontier/                    # supplementary frontier model pool (bak63): pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # hot-reloaded configuration
@@ -40,7 +43,7 @@ A discord.py gateway client (intents: guilds, guild_messages, message_content, d
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
 - Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours).
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
-- Background loops: research signal loop, research queue loop (15 s polling), image cleanup, heartbeat writing.
+- Background loops: research signal loop, research queue loop (15 s polling), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, checks the fallback queue every 5 s, bak66).
 - A REST poller fills in messages that the gateway missed.
 
 ### gate (`gate.py`)
@@ -54,8 +57,8 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 | Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, greeting / small-talk / knowledge-list replies and their reviews, fallback judge for note and search answers. Lowered priority with `nice` |
 
 - Both bind to localhost only. Context 4096, `--parallel 1`, `--ctx-checkpoints 2` and a bounded prompt cache (`--cache-ram`: FrogNano-4B-2609 640 MB, Gemma 4 12B IT 256 MB). With the default (an 8 GB cache) FrogNano-4B-2609 once grew to 12 GB and was killed for lack of memory.
-- Threads: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. The generation threads (`-t`) are 4 + 4 so their total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second (now about 12). Since bak56 prompt processing (`-tb`) of Gemma 4 12B IT uses all 8 cores: a ~1100-token prompt went from 25 to 47 tokens/s, while FrogNano-4B-2609 running at the same time went from about 90 to 77 tokens/s. Generating the answer itself runs at about 4 tokens/s on the CPU and is the largest time cost.
-- **Prompt cache.** Every request sets `cache_prompt`, so the part of a prompt that is identical from the start to the previous request is not evaluated again (one slot per server). `--cache-ram` also keeps the evaluated state of older prompts, so FrogNano-4B-2609's different jobs (work type, classification, interjection) each reuse their fixed instruction part even when they alternate. That is why prompts put fixed instructions first and changing content last. The ~700-token system prompt of Gemma 4 12B IT's answer prompt is reused too. (The judge continuing the answer conversation, `judge_reuse_prefix`, is used only when the Gemma fallback judge runs because the Decisions API is unusable.)
+- Threads: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. The generation threads (`-t`) are 4 + 4 so their total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second (now about 12). Since bak56 prompt processing (`-tb`) of Gemma 4 12B IT uses all 8 cores: a about 1100-token prompt went from 25 to 47 tokens/s, while FrogNano-4B-2609 running at the same time went from about 90 to 77 tokens/s. Generating the answer itself runs at about 4 tokens/s on the CPU and is the largest time cost.
+- **Prompt cache.** Every request sets `cache_prompt`, so the part of a prompt that is identical from the start to the previous request is not evaluated again (one slot per server). `--cache-ram` also keeps the evaluated state of older prompts, so FrogNano-4B-2609's different jobs (work type, classification, interjection) each reuse their fixed instruction part even when they alternate. That is why prompts put fixed instructions first and changing content last. The about 700-token system prompt of Gemma 4 12B IT's answer prompt is reused too. (The judge continuing the answer conversation, `judge_reuse_prefix`, is used only when the Gemma fallback judge runs because the Decisions API is unusable.)
 - FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow. The interjection decision waits only 2 seconds for its turn and otherwise skips quietly (default setting), and it never calls the model while a direct call is being processed, so it does not hold up name calls or direct calls.
 - If Gemma 4 12B IT is down or busy (wait limit exceeded), the answer is not handed to FrogNano-4B-2609 instead; it goes to the agent. The judge for note and search answers is the Perplexity Decisions API and does not need Gemma 4 12B IT (Gemma is the fallback only when the API is unusable).
 - Disabling Gemma 4 12B IT: when a marker file exists, the start script doesn't launch the server.
@@ -79,9 +82,9 @@ Inside relay, a coroutine stamps the loop every 0.5 s and a separate thread watc
 Queues technical questions that the notes don't cover, starts the research job, and once research is done, a local model posts a follow-up answer.
 
 ### Routines and research jobs
-Answers are handled by an agent-system routine; since bak62, research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.
+FORWARD answers are handled first by the supplementary frontier model pool (bak63) with the agent-system routine as the fallback; since bak62, research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.
 
-1. **Answer routine** — woken by the relay webhook. **It is currently paused because its usage ran out (since 2026-12-12 21:11 KST; the webhook rejects with HTTP 400).** It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
+1. **Answer routine** — FORWARD goes to the supplementary frontier model pool first; only when the pool cannot take it does relay wake the routine through the webhook (`routine_webhook.py`). **For a while since 2026-12-12 21:11 KST the routine's usage was exhausted and the webhook rejected with HTTP 400.** It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
 2. **Signal-based research job** (supplementary frontier model since bak62, `run.py signal`) — relay starts it in the background as soon as there is a signal worth researching or a question enters the queue (no webhook). It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
 3. **45-minute research refresh job** (supplementary frontier model since bak62, `run.py scheduled`) — `scheduler.sh`, kept alive by the watchdog, runs it every 45 minutes (bak67, `research_scheduled_interval_s` 2700). A script first does a cheap check of the queue and of notes due for a refresh; when there is nothing to do it exits without calling the model. Otherwise It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
 
@@ -111,6 +114,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | event logs |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | name-call decisions, wake brief records |
 | `interject-log.jsonl` | relay | interjection decisions (probability, decision, rule comparison, fallback reason) |
+| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | pool, relay | usage and cooldown per model, selection records, local fallback queue for code requests, last routine hand-off result (status code and time only), full output per run (bak63, bak66) |
 | `search-store/**` | relay, page worker | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
