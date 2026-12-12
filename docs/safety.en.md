@@ -28,6 +28,7 @@ The bot never says which model or provider it runs on. This is enforced in two l
 ## 5. Rate limits and quietness
 - Batch wakes (flush): at least 5 minutes between wakes per channel (2 minutes for messages with amounts), 6 per channel per hour, 30 per hour overall. Social chime-ins: once per 30 minutes per channel.
 - direct: 5 per user per 10 minutes, 40 per hour overall (explicit mentions and replies are exempt).
+- DMs (bak60): accepted only from members of the main server (checked by REST, refused when the check fails); over 6 per user per 10 minutes, 20 per hour, or 60 per hour overall they are dropped silently. DM content does not go to public channels or the research buffer (a question that enters the research queue is passed to the research routine like any other question).
 - Local answers: per-channel hourly cap (`local_rate_per_hour` 8; `local_first_rate_per_hour` 30 when local first is on); name calls: 5 per user per 10 minutes.
 - Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
 - `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).

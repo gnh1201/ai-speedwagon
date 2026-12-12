@@ -55,6 +55,7 @@ tail -f relay.log
 | `fact_rule_test53.py` | 숫자·최신 정보 하드 규칙에 걸린 질문이 쓸 만한 노트가 없으면 리서치 대기열로 가는지, 강한 노트는 로컬 답변, 예외와 끄기 스위치 |
 | `link_research_test52.py` | 링크 + 질문이 노트 검색 없이 리서치 대기열로 가는지, 예전 경로에 남는 경우, 끄기 스위치 |
 | `loop_watch_test57.py` | loop_watch가 막힌 루프(스택 기록)와 멈춘 프로세스를 구분하고 평소엔 조용한지 (5개) |
+| `dm_test60.py` | DM: 멤버 허용·비멤버 무시, 사용자당 한도, LOCAL 답변이 DM 채널로, FORWARD 페이로드의 DM 표시, 서버 메시지 영향 없음, 멤버 확인 캐시·실패 시 거부 (8개) |
 | `judge_decisions_test59.py` | Decisions API 검수: PASS/FAIL 매핑, FAIL은 최종, 시간 초과·HTTP 500·키 없음·형식 오류·쿨다운 때 Gemma 대체, 실제 API 호출 1회 (8개) |
 | `page_markdown_test55.py` | 페이지 받기·MarkItDown 변환(HTML·PDF)·정리, 저장·재시도·내부망 거부, 속도 제한, 단락 검색과 답변 블록, 로컬 답변 연결 (네트워크 모의, 8개) |
 | `model_mention_test51.py` | AI 제품·모델 이름만 언급한 글의 노트 답변·리서치 대기열, 봇 자신을 향한 질문은 FORWARD, 자기 정체를 말하는 답 버리기 |
@@ -91,6 +92,7 @@ tail -f relay.log
 | `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | 답변 전 상위 페이지 변환 개수(0이면 끔) / Gemma 대체 판정이 답변 대화를 이어받기(false면 별도 판정 프롬프트) |
 | `local_first`, `frognano_search_queries`, `search_enabled` | 로컬 우선 답변(끄면 노트만 쓰는 예전 경로, 나머지는 FORWARD) / 작업 유형 호출에서 검색어 받기 / Perplexity Search API 호출 (`search_*` 한도는 [knowledge-and-research](knowledge-and-research.md)) |
 | `link_research_first`, `fact_rule_research_first` | 링크 + 질문을 곧바로 리서치로 / 숫자·최신 정보 질문을 먼저 리서치로 (끄면 예전 동작) |
+| `dm_enabled`, `dm_allowed_guild`, `dm_rate_per_user_per_hour`, `dm_rate_per_user_per_10min`, `dm_rate_global_per_hour`, `dm_member_cache_s` | 1:1 DM 받기(false면 예전처럼 DM 무시) / 허용 서버(`watch` 또는 서버 id) / 사용자당 시간당·10분당 / 전체 시간당 한도 / 멤버 확인 캐시 초 |
 | `judge_backend`, `judge_decisions_model`, `judge_decisions_timeout_s`, `judge_decisions_cooldown_s`, `judge_decisions_fail_threshold` | 검수 백엔드(`decisions` = Perplexity Decisions API, `gemma` = Gemma 4 12B IT만), 모델(`pplx-decider-v1.3`), 시간 제한 3.5초, 실패 뒤 Gemma 직행 60초, FAIL 확률 기준 0.5. API를 쓸 수 없을 때만 Gemma로 돌아가요 |
 | `page_markdown_enabled`, `page_markdown_context` | 검색 결과 페이지의 백그라운드 변환·축적 / 로컬 답변이 변환 본문 단락을 쓰기 (각각 끄려면 false, 나머지 한도는 [knowledge-and-research](knowledge-and-research.md#페이지-본문-변환-microsoft-markitdown-bak55)) |
 | `interject_model` | 끼어들기를 FrogNano-4B-2609가 판단 (끄면 예전 정규식 빠른 경로). `interject_threshold`(0.7)로 기준값 조절 |
@@ -135,7 +137,8 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak56 | 상위 3개 검색 결과 페이지를 답변 전에 변환 / 질문의 고유 이름이 없는 노트는 고르지 않음 / 검수 프롬프트 캐시 재사용·Gemma 4 12B IT -tb 8·FrogNano-4B-2609 캐시 640MB로 답변 시간 단축 |
 | bak57 | 게이트웨이 멈춤 감시(loop_watch): 루프 막힘과 상자 정지를 구분해 기록 |
 | bak58 | 끼어들기도 다른 경로와 같은 순서(노트 답변 → 로컬 우선 → 리서치 대기열)로 처리, 답할 게 없으면 조용히 SKIP / "다시 답해봐" 같은 후속 지시는 직전 질문과 봇의 이전 답을 맥락으로 사용 |
-| bak59 | **최근:** 노트·검색 답변의 판정을 Perplexity Decisions API(`pplx-decider-v1.3`)로 옮김(약 15초 → 0.2~0.3초). API를 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가고, 실패 뒤 60초는 바로 Gemma를 써요. 롤백: `judge_backend`를 `gemma`로 |
+| bak59 | 노트·검색 답변의 판정을 Perplexity Decisions API(`pplx-decider-v1.3`)로 옮김(약 15초 → 0.2~0.3초). API를 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가고, 실패 뒤 60초는 바로 Gemma를 써요. 롤백: `judge_backend`를 `gemma`로 |
+| bak60 | **최근:** 1:1 DM: 메인 서버 멤버만 직접 멘션처럼 처리(`dm_messages` intent, 멤버 REST 확인, 한도). 롤백: `dm_enabled`를 false로 |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -160,6 +163,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 ## 알려진 한계
 - 로컬 우선 답변은 CPU뿐인 박스에서 1분 안팎이 걸려요(답변 작성 35~60초가 가장 큰 몫). 박스 부하가 높거나 박스가 잠깐 멈추면 더 걸려요.
 - 판정은 네트워크와 유효한 API 키가 필요해요. 쓸 수 없으면 약 15초짜리 Gemma 판정이 다시 돌아요(실패 뒤 60초는 바로 Gemma).
+- DM(bak60)은 게이트웨이 이벤트로만 받아요(REST 보충 폴링 없음). 릴레이가 멈춘 동안 온 DM은 답하지 않아요. 사용 한도 초과 안내(usage notice)는 서버 채널만 훑어서 DM에는 붙지 않아요.
 - 한글로만 쓴 이름(예: 제품·프로젝트 한글 표기)은 노트 선택의 고유 이름 규칙이 보지 못해요.
 - 페이지 받기는 robots.txt를 읽지 않아요(공개 주소만, 요청 간격·시간당 한도로 부담을 줄여요).
 - 짧은 후속 요청 인식(bak58)은 "다시 답해봐"처럼 지시 형태의 짧은 글만 대상이에요. "왜?" 같은 열린 질문은 아니에요.

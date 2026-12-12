@@ -175,9 +175,16 @@ gate 오류, 모델 오류, 모델 서버 다운은 모두 **FORWARD**예요. �
 
 ## 4. 다중 서버 규칙 / Multiple servers
 
-- 봇은 **메인 커뮤니티 서버**와 **추가 서버**에 있어요. 설정 `allowed_guilds`는 `"all"`(또는 허용 서버 목록)이고, `watch_guild`가 메인 서버를 가리켜요. DM은 무시해요.
+- 봇은 **메인 커뮤니티 서버**와 **추가 서버**에 있어요. 설정 `allowed_guilds`는 `"all"`(또는 허용 서버 목록)이고, `watch_guild`가 메인 서버를 가리켜요. DM은 멤버 확인 뒤에만 받아요(아래 5절).
 - **모든 허용 서버:** 직접 멘션과 봇 메시지에 대한 답장만 처리해요(gate, 노트 답변, 대기열, 답장 대상 맥락, 로컬 답변 모두 동일).
 - **메인 서버만:** 수동 관찰(배치·flush), quiet/no-response 끼어들기, 이름 호출, 빠른 경로 신호들, 리서치 신호 수집, 레포 수정 요청(PR).
 - 추가 서버에서 깨어난 답변 루틴은 **직접 답글 한 번**만 하고, 레포 수정 PR 요청은 받지 않아요.
 - 페이로드와 gate 로그에는 실제 서버 식별자와 이름이 실려서, 루틴이 어느 서버인지 알 수 있어요.
 - `allowed_guilds`를 메인 서버만 담은 목록으로 바꾸면 예전의 단일 서버 동작으로 돌아가요.
+
+## 5. 1:1 DM (bak60)
+
+- DM 이벤트는 `dm_messages` intent로 받아요(권한 intent 아님). 보낸 사람이 **메인 서버(`dm_allowed_guild`, 기본 `watch`)의 현재 멤버**인지 REST로 확인해요(결과는 `dm_member_cache_s` 동안 캐시, 비멤버는 최대 60초). 멤버가 아니거나 확인에 실패하면 **조용히 무시**하고 `relay.log`에만 남겨요.
+- 허용된 DM은 **직접 멘션과 같게** 처리해요. 멘션 없이도 항상 한 번 답하고, 같은 gate 파이프라인(규칙 → 정체성 가드 → FrogNano-4B-2609 → 노트 답변/로컬 우선/리서치 대기열 → 루틴)을 지나요. 맥락은 DM 대화의 앞선 메시지 8개예요. 수동 관찰·리서치 버퍼·끼어들기 대상은 아니에요.
+- **답글 경로:** LOCAL은 relay가 `reply.py --direct`로 DM 채널 id에 직접 보내요. FORWARD는 루틴으로 가고(`dm: true`, `source: "dm"`, `channel_type: "dm"`, `guild_id: null`, `channel_id` = DM 채널, `dm_user`, `direct_reason`에 답글 방법), 루틴이 같은 `reply.py --direct`로 DM에 답해요. 채널 웹훅은 DM에 쓸 수 없어서 쓰지 않아요.
+- **한도:** 사용자당 10분 6회(`dm_rate_per_user_per_10min`)·시간당 20회(`dm_rate_per_user_per_hour`), 전체 시간당 60회(`dm_rate_global_per_hour`). 넘으면 조용히 버려요.

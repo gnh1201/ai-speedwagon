@@ -34,7 +34,7 @@ local-llm/
 ## Components
 
 ### relay (`relay.py`)
-A discord.py gateway client (intents: guilds, guild_messages, message_content).
+A discord.py gateway client (intents: guilds, guild_messages, message_content, dm_messages).
 - Detects the **signals** of every message and collects ordinary conversation into per-channel **batches** (whichever comes first: 45 s of quiet, or 20 s when the batch has technical signals; 15 messages; 4 minutes).
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
 - Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours).

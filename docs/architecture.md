@@ -34,7 +34,7 @@ local-llm/
 ## 구성 요소
 
 ### relay (`relay.py`)
-discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content).
+discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content, dm_messages).
 - 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 45초, 기술 신호가 있으면 20초 / 15개 / 4분 중 먼저 오는 것).
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
 - 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관).

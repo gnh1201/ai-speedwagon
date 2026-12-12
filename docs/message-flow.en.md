@@ -175,9 +175,16 @@ Gate errors, model errors and model server downtime all result in **FORWARD**. T
 
 ## 4. Multiple servers
 
-- The bot is in the **main community server** and in **additional servers**. The config `allowed_guilds` is `"all"` (or a list of allowed servers), and `watch_guild` points to the main server. DMs are ignored.
+- The bot is in the **main community server** and in **additional servers**. The config `allowed_guilds` is `"all"` (or a list of allowed servers), and `watch_guild` points to the main server. DMs are accepted only after a membership check (section 5).
 - **All allowed servers:** only direct mentions and replies to bot messages are handled (gate, note answers, queue, reply-target context and local replies all work the same way).
 - **Main server only:** passive observation (batching/flush), quiet/no-response interjections, name calls, fast-path signals, research signal collection, and repo modification requests (PRs).
 - When the answer routine is woken from an additional server, it makes **one direct reply** only, and it doesn't accept repo modification PR requests.
 - Payloads and gate logs carry the actual server identifier and name, so the routine knows which server it is.
 - Changing `allowed_guilds` to a list containing only the main server restores the old single-server behavior.
+
+## 5. 1:1 DMs (bak60)
+
+- DM events arrive through the `dm_messages` intent (not a privileged intent). relay checks by REST that the sender is **a current member of the main server** (`dm_allowed_guild`, default `watch`); the result is cached for `dm_member_cache_s` (non-members at most 60 s). A non-member, or a failed check, is **ignored silently** and only written to `relay.log`.
+- An allowed DM is handled **like a direct mention**: it is always answered once, without any @mention, and passes the same gate pipeline (rules -> identity guard -> FrogNano-4B-2609 -> note answer / local first / research queue -> routine). The context is the 8 earlier messages of the DM conversation. DMs are not part of passive observation, the research buffer or interjections.
+- **Reply path:** LOCAL is posted by relay itself with `reply.py --direct` to the DM channel id. FORWARD goes to the routine (`dm: true`, `source: "dm"`, `channel_type: "dm"`, `guild_id: null`, `channel_id` = the DM channel, `dm_user`, and the way to reply in `direct_reason`), and the routine answers in the DM with the same `reply.py --direct`. A channel webhook cannot post in a DM, so none is used.
+- **Limits:** per user 6 per 10 minutes (`dm_rate_per_user_per_10min`) and 20 per hour (`dm_rate_per_user_per_hour`), 60 per hour overall (`dm_rate_global_per_hour`). Over the limit, DMs are dropped silently.

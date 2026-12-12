@@ -59,6 +59,7 @@ flowchart LR
 - **Where the time goes (measured):** writing the answer with Gemma 4 12B IT takes about 35–60 s and is the main cost. FrogNano-4B-2609 calls take about 1–3 s, and the judge about 0.2–0.3 s since bak59 (the old Gemma judge took about 15 s).
 
 - **bak58 interjections use the same path:** an interjection goes note answer → local first → research queue like the other paths and is skipped quietly when nothing is answerable. A short follow-up such as "answer again" uses the preceding question and the bot's earlier answer as context.
+- **bak60 1:1 DMs:** a DM from a member of the Catswords OSS server is treated like a direct mention and goes through the same pipeline (note answer -> local first -> research -> routine). Non-members are ignored silently (off with `dm_enabled`).
 - **bak59 the judge is the Perplexity Decisions API:** `pplx-decider-v1.3` judges note and search answers, cutting about 15 s to about 0.3 s. The Gemma 4 12B IT judge runs only when the API is unusable. The note excerpt, question and answer are sent to the external API.
 - **bak57 gateway stall watchdog:** `loop_watch.py` tells a blocked event loop from a frozen box in `relay.log`.
 - **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers (server settings and prompt cache).

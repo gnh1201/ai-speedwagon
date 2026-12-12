@@ -55,6 +55,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `fact_rule_test53.py` | Questions caught by the numbers / fresh-information hard rules go to the research queue when no usable note exists, a strong note keeps the local answer, exclusions and the off switch |
 | `link_research_test52.py` | A link + question goes straight to the research queue with no note lookup, the cases that stay on the old path, the off switch |
 | `loop_watch_test57.py` | loop_watch tells a blocked loop (stack dump) from a frozen process and stays silent otherwise (5 samples) |
+| `dm_test60.py` | DMs: member allowed / non-member ignored, per-user limit, LOCAL reply goes to the DM channel, DM marker in the FORWARD payload, guild messages unaffected, member-check cache and fail-closed lookup (8 samples) |
 | `judge_decisions_test59.py` | Decisions API judge: PASS/FAIL mapping, FAIL is final, Gemma fallback on timeout / HTTP 500 / no key / malformed response / cooldown, one real API call (8 samples) |
 | `page_markdown_test55.py` | Page fetch, MarkItDown conversion (HTML, PDF) and cleaning, storage, retries and internal-address refusal, rate limits, passage search and answer block, local-answer wiring (network mocked, 8 samples) |
 | `model_mention_test51.py` | Note answer and research queue for messages that only mention AI product or model names, questions about the bot itself stay FORWARD, dropping answers that state the bot's identity |
@@ -91,6 +92,7 @@ There are two ways.
 | `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | Pages converted before answering (0 = off) / the Gemma fallback judge continues the answer conversation (false = a separate judge prompt) |
 | `local_first`, `frognano_search_queries`, `search_enabled` | Local-first answers (off: the old note-only path, everything else FORWARD) / search queries from the work-type call / Perplexity Search API calls (`search_*` limits in [knowledge-and-research](knowledge-and-research.en.md)) |
 | `link_research_first`, `fact_rule_research_first` | Link + question goes straight to research / numbers and fresh-information questions go research-first (false = old behavior) |
+| `dm_enabled`, `dm_allowed_guild`, `dm_rate_per_user_per_hour`, `dm_rate_per_user_per_10min`, `dm_rate_global_per_hour`, `dm_member_cache_s` | Accept 1:1 DMs (false = ignore DMs as before) / allowed server (`watch` or a server id) / per-user hourly and 10-minute limits / overall hourly limit / member-check cache seconds |
 | `judge_backend`, `judge_decisions_model`, `judge_decisions_timeout_s`, `judge_decisions_cooldown_s`, `judge_decisions_fail_threshold` | Judge backend (`decisions` = Perplexity Decisions API, `gemma` = Gemma 4 12B IT only), model (`pplx-decider-v1.3`), timeout 3.5 s, direct-to-Gemma window after a failure 60 s, FAIL probability threshold 0.5. Gemma is used only when the API is unusable |
 | `page_markdown_enabled`, `page_markdown_context` | Background conversion and accumulation of result pages / local answers use converted page passages (false to turn each off; other limits in [knowledge-and-research](knowledge-and-research.en.md#page-text-via-microsoft-markitdown-bak55)) |
 | `interject_model` | FrogNano-4B-2609 decides interjections (off: the old regex fast paths). `interject_threshold` (0.7) sets the threshold |
@@ -135,7 +137,8 @@ Features were added in `bakNN` units at the owner's request.
 | bak56 | top 3 result pages converted before answering / notes that lack the question's distinctive name are not picked / judge reuses the prompt cache, Gemma 4 12B IT -tb 8, FrogNano-4B-2609 cache 640 MB for faster answers |
 | bak57 | gateway stall watchdog (loop_watch): tells a blocked loop from a frozen box in the log |
 | bak58 | interjections use the same order as the other paths (note answer → local first → research queue), a quiet SKIP when nothing is answerable / a follow-up like "answer again" uses the preceding question and the bot's earlier answer as context |
-| bak59 | **Recent:** the judge for note and search answers moved to the Perplexity Decisions API (`pplx-decider-v1.3`; about 15 s -> 0.2–0.3 s). The Gemma 4 12B IT judge runs only when the API is unusable, and for 60 s after a failure Gemma is used directly. Rollback: set `judge_backend` to `gemma` |
+| bak59 | the judge for note and search answers moved to the Perplexity Decisions API (`pplx-decider-v1.3`; about 15 s -> 0.2–0.3 s). The Gemma 4 12B IT judge runs only when the API is unusable, and for 60 s after a failure Gemma is used directly. Rollback: set `judge_backend` to `gemma` |
+| bak60 | **Recent:** 1:1 DMs: handled like a direct mention for members of the main server only (`dm_messages` intent, REST member check, limits). Rollback: set `dm_enabled` to false |
 
 ### Recent changes (bak45–bak53)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
@@ -160,6 +163,7 @@ When a question had entered the research queue and the asker then replied with o
 ## Known limitations
 - A local-first answer takes about a minute on the CPU-only box (answer writing, 35–60 s, is the largest part). It takes longer when the box is under high load or briefly frozen.
 - The judge needs network access and a valid API key. When it is unusable the Gemma judge, about 15 s, runs again (and for 60 s after a failure Gemma is used directly).
+- DMs (bak60) arrive only through gateway events (there is no REST catch-up polling). A DM that arrives while the relay is down is not answered. The usage-limit notice scans server channels only, so it is not added to DMs.
 - Names written only in Hangul (for example a Hangul spelling of a product or project) are not seen by the distinctive-name rule of note selection.
 - Page fetching does not read robots.txt (public addresses only; request gaps and hourly caps limit the load).
 - Short follow-up recognition (bak58) covers only short instruction-like messages such as "answer again", not open questions such as "왜?".
