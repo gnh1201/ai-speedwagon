@@ -21,6 +21,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ prefilter.py                 # 기술 신호 정규식
 ├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
 ├─ code_request.py              # 코드 요청 탐지 정규식, 모델 호출 없음 (bak66)
+├─ reply_origin.py              # 답변 출처 기록(프론티어/로컬, 코드 요청 여부) 저장·조회, 최대 300건 (bak69)
 ├─ routine_webhook.py           # 답변 루틴 웹훅 호출과 마지막 결과 기록 (비밀은 환경 변수에서만)
 ├─ frontier/                    # 보조 프론티어 모델 풀 (bak63): pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
@@ -139,5 +140,5 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고(bak63) 에이�
 - **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(모델 목록, 지금은 세 개), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120.
 - **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음), `python3 tmp/pool_test65.py`(8개, 세 모델 선택과 셋째 모델의 출력·사용량 해석, 가짜 실행 파일 사용, 모델 호출 없음).
 - **롤백(셋째 모델만):** `pool_engines`에서 그 항목만 지우면 돼요(재시작 필요 없음). 실행 파일이 없거나 로그아웃 상태면 알아서 쿨다운에 들어가 건너뛰어요.
-- **코드 요청(bak66):** 코드를 요구하는 직접 호출은 로컬 답변을 건너뛰고 곧바로 풀로 FORWARD해요(풀 → 답변 루틴 → 둘 다 안 될 때만 로컬 경로). 판별은 규칙만 쓰고(`code_request.py`), 프론티어 사용 가능 여부는 풀의 쿨다운·사용률과 루틴 전달 상태로 미리 판단해요. [message-flow](message-flow.md)의 bak66 절을 보세요.
+- **코드 요청(bak66):** 코드를 요구하는 직접 호출은 로컬 답변을 건너뛰고 곧바로 풀로 FORWARD해요(풀 → 답변 루틴 → 둘 다 안 될 때만 로컬 경로). 판별은 규칙만 쓰고(`code_request.py`), 프론티어 사용 가능 여부는 풀의 쿨다운·사용률과 루틴 전달 상태로 미리 판단해요. [message-flow](message-flow.md)의 bak66 절을 보세요. bak69부터 짧은 "언어 + 코드" 요청도 잡고, 봇 답변에 이어진 후속은 부모가 코드 요청이었거나 답변이 프론티어 쪽에서 나왔으면 이어받아요(출처 기록 reply_origin.py, 설정 code_request_inherit).
 - **롤백:** `"forward_backend": "routine"`(재시작 필요 없음), 또는 `.bak63` 파일을 되돌리고 relay를 재시작해요.

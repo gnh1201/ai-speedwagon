@@ -33,6 +33,7 @@ tail -f relay.log
 | `search-store/` | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), 답변 중 백그라운드 작업을 멈추는 `answer.busy` 표식 |
 | 리서치 작업 폴더 `runs.jsonl`, `logs/`, `scheduler.log` | 리서치 작업(보조 프론티어 모델) 실행 기록: start/end/skip, 종료 코드, 소요 시간, 시간 초과 여부, 추가된 완료 줄 수 / 실행별 전체 출력 / 정기 실행 스크립트 출력 (bak62) |
 | `frontier/` | 풀 기록: `usage.json`(모델별 사용률·쿨다운), `dispatch-log.jsonl`(선택·건너뜀·대체 경로 이유), `local-fallback-queue.jsonl`(코드 요청 로컬 대체 큐), `routine-state.json`(마지막 루틴 전달 결과), `logs/`(실행별 전체 출력) (bak63, bak66) |
+| `reply-origin.json` | 사용자 메시지를 프론티어 쪽이 답했는지 로컬이 답했는지와 코드 요청 여부의 기록(최대 300건, 후속 상속용, bak69). 본문은 저장하지 않아요 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
 | 로컬 모델 로그 | 모델 서버별 로그와 keepalive 로그 |
 
@@ -71,6 +72,7 @@ tail -f relay.log
 | `test_direct.py` | 직접 호출 경로 (오프라인) |
 | `nudge_test61.py` | 내용 없는 재촉·후속 판별과 앞선 요청으로의 유효 질문 결정(bak61) |
 | `code_req_test66.py` | 코드 요청 탐지(8개), 프론티어 사용 가능 여부 3가지, 라우팅, 대체 큐(모두 모의, 모델·디스코드·웹훅 호출 없음) |
+| `code_req_test69.py` | 짧은 언어 + 코드 요청 규칙과 오탐, 후속 상속 ⓐ·ⓑ와 상속하지 않는 경우, 게이트 라우팅과 롤백 설정, 기록 크기 제한(8개, 모두 모의, 모델·디스코드·웹훅 호출 없음) |
 | `pool_test63.py`, `pool_test65.py` | 보조 프론티어 모델 풀의 선택·쿨다운·대체 경로(각 8개), 세 번째 모델의 출력·사용량 해석(가짜 실행 파일, 모델 호출 없음) |
 | `ack_sched_test67.py` | 대기열 확인 답글 문구 선택·인식, 중복 항목은 확인 답글 없음, 정기 리서치 간격 읽기(모두 모의, 모델·디스코드 호출 없음) |
 
@@ -112,6 +114,7 @@ tail -f relay.log
 | `mention_only_prev_message` | 답장이 아닌 멘션만 있는 메시지가 바로 앞 질문을 넘겨받음 + 웨이크 합치기 |
 | `allowed_guilds` | 메인 서버만 허용하는 목록으로 바꾸면 단일 서버 동작 |
 | `code_request_frontier`, `code_request_local_fallback`, `code_request_fallback_max_age_s`, `routine_down_s` | 코드 요청을 프론티어 쪽으로 바로 보내기(false면 예전처럼 로컬 우선) / 전달 뒤 실패 시 로컬 대체 실행 / 대체 큐 항목 유효 시간(1800초) / 루틴 전달 실패 뒤 사용 불가로 보는 시간(300초) |
+| `code_request_inherit`, `code_request_inherit_window_s` | 봇 답변에 이어진 후속을 코드 요청으로 이어받기(false면 끔) / 봇 답변과 후속 사이 허용 시간(900초) |
 | `forward_backend`, `pool_engines`, `pool_*` | FORWARD를 풀 대신 곧바로 루틴 웹훅으로(`routine`) / 풀에서 모델 하나 빼기 / 선택·대기·시간 제한 값(아래 보조 프론티어 모델 풀 절) |
 | `research_queue_post_ack`, `research_queue_ack_interject`, `research_queue_ack_texts`, `research_scheduled_interval_s` | 대기열 확인 답글 켜기·끄기 / 끼어들기에도 확인 답글(기본 false) / 확인 답글 문구 14개 목록 / 정기 리서치 간격(초, 2700, 매 회 다시 읽음) |
 
@@ -158,6 +161,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak66 | 코드 요청(예시·구현·스니펫·코드 작성)은 로컬 답변을 건너뛰고 곧바로 프론티어 쪽(보조 프론티어 모델 풀 → 답변 루틴)으로 FORWARD / 프론티어를 못 쓸 때(여유 있는 모델도 루틴 전달도 없음, 또는 전달 뒤 모두 실패)만 로컬 경로 / 게이트 로그에 `code_request` 기록. 롤백: `code_request_frontier`를 false로, 또는 `.bak66` 파일 복원 |
 | bak67 | 정기 리서치 간격을 15분에서 45분으로 변경(`scheduler.sh`가 매 회 `research_scheduled_interval_s`를 읽음, 기본 2700초) / 리서치 대기열에 넣을 때 확인 답글을 다시 켬(`research_queue_post_ack` true), 문구는 `research_queue_ack_texts` 14개 중 무작위(중복 항목은 확인 답글 없음), 모든 문구와 예전 문구를 확인 답글로 인식. 롤백: `research_queue_post_ack`를 false로, `research_scheduled_interval_s`를 900으로(다음 대기부터), 또는 `.bak67` 파일 복원 후 relay와 스케줄러 재시작 |
 | bak68 | 끼어들기는 리서치 대기열에 들어가도 확인 답글을 달지 않음(`research_queue_ack_interject` false) / 정기 리서치 지침 문구를 45분으로 맞춤. 롤백: `research_queue_ack_interject`를 true로 |
+| bak69 | 코드 요청 라우팅 보강: 짧은 "언어 + … + 코드/예제" 요청도 코드 요청으로 인식(오탐 방지: 명사로 끝나고 40자 이하일 때만) / 봇 답변에 이어진 후속은 부모 메시지가 코드 요청이었거나 봇 답변이 프론티어 쪽에서 나왔으면 코드 요청으로 이어받아 프론티어로 보냄(출처 기록 `reply-origin.json`, 최대 300건, 이유는 gate-log에 "inherited from parent ...") / `tmp/code_req_test69.py`. 롤백: `code_request_inherit`를 false로(짧은 요청 규칙은 `code_request.py.bak69` 복원) |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
