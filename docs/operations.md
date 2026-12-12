@@ -12,7 +12,7 @@ cd discord-relay
 tail -f relay.log
 ```
 
-- **relay만 재시작:** relay.py 프로세스만 종료하면 워치독이 약 30~50초 안에 같은 환경으로 다시 띄워요.
+- **relay만 재시작:** relay.py 프로세스만 종료하면 워치독이 약 30–50초 안에 같은 환경으로 다시 띄워요.
 - **전체 재시작:** 워치독과 relay를 모두 종료한 뒤 `./start.sh`.
 - 박스가 교체·재부팅되어 워치독이 사라졌다면 환경 변수가 있는 셸에서 `./start.sh`를 다시 실행해요.
 - 설정(`gate_config.json`)은 **핫 리로드**라서 대부분 재시작이 필요 없어요.
@@ -69,6 +69,7 @@ tail -f relay.log
 | `mention_prev_test47.py` | 질문 뒤 따로 보낸 멘션 (실제 사례 메시지, 읽기 전용), 웨이크 합치기 |
 | `test_direct.py` | 직접 호출 경로 (오프라인) |
 | `nudge_test61.py` | 내용 없는 재촉·후속 판별과 앞선 요청으로의 유효 질문 결정(bak61) |
+| `code_req_test66.py` | 코드 요청 탐지(8개), 프론티어 사용 가능 여부 3가지, 라우팅, 대체 큐(모두 모의, 모델·디스코드·웹훅 호출 없음) |
 
 작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
 
@@ -107,6 +108,7 @@ tail -f relay.log
 | `interject_skip_during_live` | 직접 호출·bot-followup 처리 중에는 끼어들기 모델을 부르지 않음 (끄려면 false) |
 | `mention_only_prev_message` | 답장이 아닌 멘션만 있는 메시지가 바로 앞 질문을 넘겨받음 + 웨이크 합치기 |
 | `allowed_guilds` | 메인 서버만 허용하는 목록으로 바꾸면 단일 서버 동작 |
+| `code_request_frontier`, `code_request_local_fallback`, `code_request_fallback_max_age_s`, `routine_down_s` | 코드 요청을 프론티어 쪽으로 바로 보내기(false면 예전처럼 로컬 우선) / 전달 뒤 실패 시 로컬 대체 실행 / 대체 큐 항목 유효 시간(1800초) / 루틴 전달 실패 뒤 사용 불가로 보는 시간(300초) |
 
 Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료해요. 그 사이 노트 답변·잡담 답변은 FORWARD로 가요.
 
@@ -142,9 +144,10 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak57 | 게이트웨이 멈춤 감시(loop_watch): 루프 막힘과 상자 정지를 구분해 기록 |
 | bak58 | 끼어들기도 다른 경로와 같은 순서(노트 답변 → 로컬 우선 → 리서치 대기열)로 처리, 답할 게 없으면 조용히 SKIP / "다시 답해봐" 같은 후속 지시는 직전 질문과 봇의 이전 답을 맥락으로 사용 |
 | bak61 | 내용 없는 재촉·후속 메시지("대답해줘", "더 자세히", "왜?")는 같은 사람의 앞선 요청을 유효 질문으로 써서 검색어 생성·노트 선택·검색·대기열에 적용 |
-| bak59 | 노트·검색 답변의 판정을 Perplexity Decisions API(`pplx-decider-v1.3`)로 옮김(약 15초 → 0.2~0.3초). API를 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가고, 실패 뒤 60초는 바로 Gemma를 써요. 롤백: `judge_backend`를 `gemma`로 |
+| bak59 | 노트·검색 답변의 판정을 Perplexity Decisions API(`pplx-decider-v1.3`)로 옮김(약 15초 → 0.2–0.3초). API를 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가고, 실패 뒤 60초는 바로 Gemma를 써요. 롤백: `judge_backend`를 `gemma`로 |
 | bak60 | 1:1 DM: 메인 서버 멤버만 직접 멘션처럼 처리(`dm_messages` intent, 멤버 REST 확인, 한도). 롤백: `dm_enabled`를 false로 |
 | bak62 | **최근:** 리서치를 보조 프론티어 모델로 이전: 신호·대기열 웨이크는 `run.py signal`을 백그라운드로 실행, 15분 갱신은 `scheduler.sh`(watchdog가 유지) → `run.py scheduled`(할 일 없으면 모델 호출 없음). 한 번에 하나, 실행 중 웨이크는 합쳐서 재실행, 시간 제한 15/10분. 롤백: `research_backend`를 `webhook`으로(호스팅 루틴이 다시 있을 때만) |
+| bak66 | 코드 요청(예시·구현·스니펫·코드 작성)은 로컬 답변을 건너뛰고 곧바로 프론티어 쪽(보조 프론티어 모델 풀 → 답변 루틴)으로 FORWARD / 프론티어를 못 쓸 때(여유 있는 모델도 루틴 전달도 없음, 또는 전달 뒤 모두 실패)만 로컬 경로 / 게이트 로그에 `code_request` 기록. 롤백: `code_request_frontier`를 false로, 또는 `.bak66` 파일 복원 |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -171,7 +174,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 ## 알려진 한계
 - **답변 루틴이 사용량 소진으로 멈춰 있어요(2026-12-12 21:11 KST부터).** 그 뒤로 답변 루틴 웹훅으로 간 FORWARD는 모두 HTTP 400으로 거부돼서, 루틴이 답해야 하는 메시지(작업 요청, 이미지, 로컬로 답하지 못한 질문, 대기열에서 넘긴 항목)는 답이 나가지 않아요. 직접 호출이 15분 넘게 답이 없으면 `usage_notice.py`가 "지금은 응답할 수 없는 상태예요."라고 알려요. 로컬 답변과 리서치 대기열 후속 답변, 리서치 작업은 영향이 없어요.
 - 리서치 작업(bak62)은 보조 프론티어 모델의 요금제 사용 한도를 써요. 한도에 걸리면 실행이 실패하고, 대기열 항목은 2시간 뒤 답변 루틴으로 넘어가요.
-- 로컬 우선 답변은 CPU뿐인 박스에서 1분 안팎이 걸려요(답변 작성 35~60초가 가장 큰 몫). 박스 부하가 높거나 박스가 잠깐 멈추면 더 걸려요.
+- 로컬 우선 답변은 CPU뿐인 박스에서 1분 안팎이 걸려요(답변 작성 35–60초가 가장 큰 몫). 박스 부하가 높거나 박스가 잠깐 멈추면 더 걸려요.
 - 판정은 네트워크와 유효한 API 키가 필요해요. 쓸 수 없으면 약 15초짜리 Gemma 판정이 다시 돌아요(실패 뒤 60초는 바로 Gemma).
 - DM(bak60)은 게이트웨이 이벤트로만 받아요(REST 보충 폴링 없음). 릴레이가 멈춘 동안 온 DM은 답하지 않아요. 사용 한도 초과 안내(usage notice)는 서버 채널만 훑어서 DM에는 붙지 않아요.
 - 한글로만 쓴 이름(예: 제품·프로젝트 한글 표기)은 노트 선택의 고유 이름 규칙이 보지 못해요.
@@ -195,5 +198,6 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 - **기록:** `frontier/dispatch-log.jsonl`(고른 모델, 이유, 건너뛴 모델과 이유, 대체 경로 이유), 게이트 로그의 `forward_via`(`pool` 또는 `routine`), 전체 출력은 `frontier/logs/`(600 권한)에 남아요.
 - **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(모델 목록, 지금은 세 개), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120.
 - **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음), `python3 tmp/pool_test65.py`(8개, 세 모델 선택과 셋째 모델의 출력·사용량 해석, 가짜 실행 파일 사용, 모델 호출 없음).
+- **코드 요청(bak66):** 코드를 요구하는 직접 호출은 로컬 답변 없이 풀로 FORWARD돼요. 풀이 못 맡으면 루틴, 둘 다 실패하면 `frontier/local-fallback-queue.jsonl` → relay의 `local_fallback_loop`가 로컬 경로를 한 번 실행해요. 루틴 전달 결과는 `frontier/routine-state.json`(상태 코드와 시각만)에, 대체 큐 이벤트는 `dispatch-log.jsonl`(`local-fallback-enqueued`)과 `relay.log`(`local fallback`)에 남아요. 자세한 내용은 [message-flow](message-flow.md).
 - **롤백(셋째 모델만):** `pool_engines`에서 그 항목만 지우면 돼요(재시작 필요 없음). 실행 파일이 없거나 로그아웃 상태면 알아서 쿨다운에 들어가 건너뛰어요.
 - **롤백:** `"forward_backend": "routine"`(재시작 필요 없음), 또는 `.bak63` 파일을 되돌리고 relay를 재시작해요.

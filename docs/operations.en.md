@@ -69,6 +69,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `mention_prev_test47.py` | A separate mention after a question (real incident messages, read-only), coalescing wakes |
 | `test_direct.py` | Direct-call path (offline) |
 | `nudge_test61.py` | Recognising nudges and follow-ups with no content of their own, and resolving them to an earlier request (bak61) |
+| `code_req_test66.py` | Code-request detection (8 samples), 3 frontier availability cases, routing, fallback queue (all stubbed: no model, Discord or webhook calls) |
 
 The work type evaluation uses a dataset of real messages labeled by a human (rule-based: 78% → work type model + strong rules: 96%, 127 cases in total. Real work requests wrongly sent to research: 9 → 1 out of 44).
 
@@ -107,6 +108,7 @@ There are two ways.
 | `interject_skip_during_live` | Do not call the interjection model while a direct call or bot-followup is being processed (false to turn off) |
 | `mention_only_prev_message` | A mention-only message that is not a reply takes over the question just before it + coalescing wakes |
 | `allowed_guilds` | Change to a list allowing only the main server for single-server behavior |
+| `code_request_frontier`, `code_request_local_fallback`, `code_request_fallback_max_age_s`, `routine_down_s` | Send code requests straight to the frontier side (false = old local-first) / local fallback run after a failure past the hand-off / lifetime of a fallback queue entry (1800 s) / how long the routine counts as unusable after a failed hand-off (300 s) |
 
 Disabling the Gemma 4 12B IT server: create the marker file and stop the server on 8092. Meanwhile, note answers and small-talk answers go to FORWARD.
 
@@ -145,6 +147,7 @@ Features were added in `bakNN` units at the owner's request.
 | bak59 | the judge for note and search answers moved to the Perplexity Decisions API (`pplx-decider-v1.3`; about 15 s -> 0.2–0.3 s). The Gemma 4 12B IT judge runs only when the API is unusable, and for 60 s after a failure Gemma is used directly. Rollback: set `judge_backend` to `gemma` |
 | bak60 | 1:1 DMs: handled like a direct mention for members of the main server only (`dm_messages` intent, REST member check, limits). Rollback: set `dm_enabled` to false |
 | bak62 | **Recent:** research moved to the supplementary frontier model: signal and queue wakes start `run.py signal` in the background; the 15-minute refresh is `scheduler.sh` (kept alive by the watchdog) → `run.py scheduled` (no model call when there is nothing to do). One at a time, wakes during a run are merged and rerun, time limits 15/10 minutes. Rollback: set `research_backend` to `webhook` (only if hosted routines exist again) |
+| bak66 | code requests (example, implementation, snippet, writing code) skip the local answer and are forwarded straight to the frontier side (supplementary frontier model pool -> answer routine) / the local path only when the frontier side cannot be used (no model with headroom and no routine hand-off, or everything failed after forwarding) / `code_request` recorded in the gate log. Rollback: set `code_request_frontier` to false, or restore the `.bak66` files |
 
 ### Recent changes (bak45–bak53)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
@@ -195,5 +198,6 @@ When a question had entered the research queue and the asker then replied with o
 - **Logs:** `frontier/dispatch-log.jsonl` (model chosen, why, models skipped and why, fallback reason), `forward_via` in the gate log (`pool` or `routine`), full output in `frontier/logs/` (mode 600).
 - **Config (gate_config.json, re-read on every run):** `forward_backend` (`pool` by default, `routine` = POST the webhook as before), `pool_engines` (the model list, three for now), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120.
 - **Checks and tests:** `python3 frontier/pool.py status` (usage, headroom, cooldown and next choice per model), `python3 tmp/pool_test63.py` (8 samples, no model calls), `python3 tmp/pool_test65.py` (8 samples: three-model selection and parsing of the third model's output and usage, fake executables, no model calls).
+- **Code requests (bak66):** a direct call that asks for code is forwarded to the pool without a local answer. If the pool cannot take it the routine does; if both fail, `frontier/local-fallback-queue.jsonl` -> the relay's `local_fallback_loop` runs the local path once. The routine hand-off result is kept in `frontier/routine-state.json` (status code and time only); fallback events appear in `dispatch-log.jsonl` (`local-fallback-enqueued`) and `relay.log` (`local fallback`). See [message-flow](message-flow.md).
 - **Rollback (third model only):** remove its entry from `pool_engines` (no restart needed). If its executable is missing or it is logged out, it goes into cooldown by itself and is skipped.
 - **Rollback:** `"forward_backend": "routine"` (no restart needed), or restore the `.bak63` files and restart the relay.
