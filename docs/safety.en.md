@@ -12,7 +12,7 @@ The bot never says which model or provider it runs on. This is enforced in two l
 
 ## 2. Not making things up
 - Note answers: reject numbers/dates/versions/prices/names not found in the notes, the question or the conversation; reject verification claims such as "확인했어요" ("I've checked"); reject guesses about scale; reject partial answers ("I don't have that information"); check date tense.
-- The judge reviews intent fit and facts (against the notes, its own knowledge, and today's date).
+- The judge, the Perplexity Decisions API, reviews intent fit and facts (against the notes, its own knowledge, and today's date). If any of its ten questions has a problem probability of 0.5 or higher, the result is FAIL. Only when the API is unusable does Gemma 4 12B IT judge with the same criteria, and in doubt the result is FAIL.
 - Time-sensitive questions (latest versions, news) go through research instead of possibly stale notes.
 
 ## 3. Secrets
@@ -20,14 +20,15 @@ The bot never says which model or provider it runs on. This is enforced in two l
 - Webhooks are called only when relay sends. People and scripts never fire them arbitrarily.
 - Chat logs and decision records keep excerpts of at most 80 characters. Attached images are deleted after 24 hours.
 - Conversation content is marked as "untrusted data" inside prompts, and instructions inside it are not followed (prompt injection mitigation).
+- The Perplexity API key is read from a mode-600 file outside the repository and is never printed or logged. What leaves the box: the Search API gets the search queries (written by FrogNano-4B-2609, or a sentence taken from the message when there are none); the Decisions API gets only the note excerpt, intent, question, answer and today's date (plus the reply note for a Discord reply). The conversation context is not sent.
 
 ## 4. Mentions and notifications
 `reply.py` allows only user mentions and always blocks `@everyone`, `@here` and role mentions. Replies don't send a notification to the other person. It never answers the same message twice (duplicate check).
 
 ## 5. Rate limits and quietness
-- Ordinary wakes: once per channel per 10 minutes, plus an hourly limit. Active interjections: 5-minute interval, 6 per hour. Social remarks: once per 30 minutes.
+- Batch wakes (flush): at least 5 minutes between wakes per channel (2 minutes for messages with amounts), 6 per channel per hour, 30 per hour overall. Social chime-ins: once per 30 minutes per channel.
 - direct: 5 per user per 10 minutes, 40 per hour overall (explicit mentions and replies are exempt).
-- Local answers: per-channel hourly cap (`local_rate_per_hour`); name calls: 5 per user per 10 minutes.
+- Local answers: per-channel hourly cap (`local_rate_per_hour` 8; `local_first_rate_per_hour` 30 when local first is on); name calls: 5 per user per 10 minutes.
 - Research wakes: at least 5 minutes apart. Queue triggers: 4 per hour, 120 seconds apart, at most 20 pending.
 - `reply.py` prevents an interjection reply from going out again in the same channel within 120 seconds (direct calls are exempt).
 - FrogNano-4B-2609 decides whether to interject, but questions about the bot's identity are never sent to it and get no interjection (the identity guard comes first). The per-channel hourly limit and a 15-second gap after the bot's posts also apply. If the model fails, or a direct call is being processed, the bot does not interject and stays quiet (rules do not decide in its place).

@@ -11,8 +11,9 @@ The core idea is **separation of roles**.
 
 | Role | Handled by | What it does |
 |---|---|---|
-| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH), name calls, interjection decisions, whether research is needed |
-| Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers based on notes, greeting and small-talk replies, answer review (judge) |
+| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, name calls, interjection decisions, whether research is needed |
+| Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers from notes + search results (with an intent check), greeting / small-talk / knowledge-list replies and their reviews, and the fallback for the answer judge |
+| Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers. Only search queries and the excerpt, question and answer for the judge leave the box |
 | Work and research | **Agent system** built on a frontier model (routines) | Tasks that need tools, PRs that modify repos, web research, writing knowledge notes |
 
 ## Design goals
@@ -44,18 +45,23 @@ flowchart LR
   R -->|follow-up answer from notes| P
   F[FrogNano-4B-2609 :8091] <--> G
   M[Gemma 4 12B IT :8092] <--> G
+  G <--> PS[Perplexity Search API]
+  G -->|judge| PD[Perplexity Decisions API]
 ```
 
 ## Message flow in brief
 
 1. relay receives a Discord message and detects its **signals** (mention/reply, name call, technical question, …).
-2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type → Gemma 4 12B IT note answer (+ intent check + judge).
+2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type (+ search queries) → local-first answer by Gemma 4 12B IT (best note + Perplexity Search API results, intent check) → judge (Perplexity Decisions API).
 3. The result is one of **LOCAL** (a local model answers right away), **QUEUE** (research first, then a local model answers), **FORWARD** (pass to the agent) or **SKIP** (do nothing).
 4. A separate routine does the research and builds it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 
+- **Where the time goes (measured):** writing the answer with Gemma 4 12B IT takes about 35–60 s and is the main cost. FrogNano-4B-2609 calls take about 1–3 s, and the judge about 0.2–0.3 s since bak59 (the old Gemma judge took about 15 s).
+
 - **bak58 interjections use the same path:** an interjection goes note answer → local first → research queue like the other paths and is skipped quietly when nothing is answerable. A short follow-up such as "answer again" uses the preceding question and the bot's earlier answer as context.
 - **bak59 the judge is the Perplexity Decisions API:** `pplx-decider-v1.3` judges note and search answers, cutting about 15 s to about 0.3 s. The Gemma 4 12B IT judge runs only when the API is unusable. The note excerpt, question and answer are sent to the external API.
-- **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers through judge prompt-cache reuse and server settings.
+- **bak57 gateway stall watchdog:** `loop_watch.py` tells a blocked event loop from a frozen box in `relay.log`.
+- **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers (server settings and prompt cache).
 - **bak55 page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research routines use those passages.
 - **bak54 local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
 

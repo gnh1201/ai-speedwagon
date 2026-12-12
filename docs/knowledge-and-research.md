@@ -13,20 +13,25 @@
 
 ## 검색 (`kb.py`)
 모델 없이 동작하는 검색이에요(차가운 질의 약 40 ms).
-- 한글 바이그램 + 영문 단어 토큰, **BM25**에 필드 가중치(파일명 > 제목 > 헤딩 > 본문 등). 노트가 바뀌면 인덱스를 다시 읽어요.
-- 신뢰도는 idf 가중 **질의 커버리지**와 점수로 판단해요. 기준에 못 미치면 "약한 매치"예요.
-- "그간 조사한 거 말해봐" 같은 요청 문구는 검색에서 걸러내고, 약어 별칭(예: ECC ↔ 타원곡선), 파일명 필드, 짧은 영문 약어의 가중치 보정을 써요.
+- 한글 바이그램 + 영문 단어 토큰, **BM25**(k1 1.4, b 0.6)에 필드 가중치(파일명·제목 4, INDEX 줄·헤딩 2, 본문 1). 노트가 바뀌면 색인을 다시 읽어요.
+- 신뢰도는 idf 가중 **질의 커버리지**와 점수로 판단해요. 직접 호출 경로의 노트 답변은 커버리지 0.5 이상, 점수 8 이상이어야 해요. 리서치 후속 답변과 로컬 우선 답변의 노트 부분은 0.3 이상, 4 이상이면 받아요(0.5 / 8 이상은 "강한" 일치로 보고, 최신 정보 질문이 아니면 로컬 우선 답변이 검색 API 호출을 건너뛰어요). 2등 노트가 1등 점수의 85%를 넘고 커버리지도 같거나 높으면 "ambiguous top-2", 기준에 못 미치면 "weak match"예요.
+- "그간 조사한 거 말해봐" 같은 요청 문구와 "최신 소식", "확인해 봐", "근황", "뉴스" 같은 일반어는 주제가 아니라서 검색어에서 빼요. 약어 별칭(예: ECC ↔ 타원곡선)이 있고, 제목·파일명·INDEX 줄에 이름이 나온 짧은 약어는 가산점(×1.35)을 받아요.
 - `retrieve_file`은 특정 노트 하나로 검색 범위를 제한해요(후속 답변에 사용).
+- **고유 이름 규칙(bak56).** 질문에 나온 이름(대문자로 시작, CamelCase, 전부 대문자, CVE-…처럼 글자+숫자, 또는 흔한 영어 단어가 아니고 노트의 15% 이하에 나오는 4글자 이상 영문 단어, 예: WelsonJS)은 고른 노트에 나와야 하고, 아니면 그 노트는 버려요. 제목·파일명·INDEX 줄에 이름이 있는 노트는 점수 ×1.5, 파일명에 있으면 다시 ×1.3, 이름을 가장 많이 다루는 노트가 동점에서 이겨요. 한글로만 쓴 이름은 이 규칙이 보지 못해요.
+- **재작성 보호.** 루틴이 노트를 다시 쓰는 중에 노트가 사라지거나 이전 길이의 30% 아래로 줄면, 이전에 읽은 내용을 최대 15분 동안 써요.
+- **발췌.** 제목, "마지막 갱신", "관련:" 줄과 "열린 질문"·"봇 답변 정확도" 섹션은 빼요. 나머지 줄은 질문과 겹치는 단어로 점수를 매기고(사실 섹션 ×1.15, 긴 줄은 약간 감점) 최대 8줄·1000자(`note_answer_excerpt_chars`)를 원래 순서대로 이어 붙여요. 로컬 우선 답변은 가장 맞는 노트에서 900자(`local_first_note_chars`)를 써요.
 
 ## 웨이크 브리프 / Wake brief
 gate가 FORWARD하는 직접 호출·이름 호출·후속 발언 웨이크에 relay가 `brief`를 붙여요: 맞는 노트 최대 3개의 발췌(총 약 1500자). 답변 루틴은 이 발췌를 출발점으로 쓰되, 시간에 민감한 내용은 다시 확인해요. 모델 호출 없이 검색만 하고(약 2 ms), 오류 시엔 브리프 없이 전달해요.
 
 ## 노트 기반 로컬 답변 (`kb_answer.py`)
 [message-flow](message-flow.md)의 6단계예요. 요점:
-- 대화 맥락(앞 8개, 같은 질문자의 뒤 5개)을 익명화(질문자/봇/참여자A…)하고 링크·멘션을 가려서 "신뢰할 수 없는 데이터"로 프롬프트에 넣어요.
+- 대화 맥락(앞 6개 `note_answer_context_msgs`, 같은 질문자의 뒤 최대 5개, 한 줄 140자)을 익명화(질문자/봇/참여자A…)하고 링크·멘션을 가려서 "신뢰할 수 없는 데이터"로 프롬프트에 넣어요.
 - 의도 한 문장 → 답 1~2문장. 첫 문장이 의도에 직접 답해야 해요(예/아니오 먼저).
 - 노트에 없는 숫자·날짜·버전·이름은 거부하고, "확인했어요"류 검증 주장과 미래형 과거 날짜도 거부해요. 널리 알려진 안정적인 배경지식 보강은 허용해요.
 - 답변에서 "노트/메모에 따르면" 같은 표현은 쓰지 않아요.
+- **근거 크기.** 노트 발췌는 최대 8줄·1000자예요. 로컬 우선 답변은 노트 900자 + 검색 블록 최대 1200자(합쳐 약 2100자)를 근거로 쓰고, 답변은 220토큰(`note_answer_max_tokens`)까지예요.
+- **판정(bak59).** 규칙 검사 뒤의 PASS/FAIL 판정은 Perplexity Decisions API(`pplx-decider-v1.3`)가 맡아요. 같은 근거에 대한 예/아니오 질문 10개 중 하나라도 문제 확률이 0.5 이상이면 FAIL이고, API가 낸 FAIL은 최종이에요. API를 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가요([message-flow](message-flow.md)).
 
 ## 리서치 대기열 생명주기 / Queue lifecycle
 
@@ -47,7 +52,7 @@ stateDiagram-v2
 4. **리서치.** 루틴이 조사해 노트를 쓰고 `research-done.jsonl`에 `{id, status: done|failed, note_path, done_at}` 한 줄을 추가해요(같은 id는 마지막 줄이 유효). 루틴은 대기열 파일을 읽기만 해요.
 5. **후속 답변.** relay가 완료를 감지하면 그 **노트 하나**로 검색 범위를 제한해 Gemma 4 12B IT로 답을 쓰고(같은 규칙·의도·judge), **원래 질문에 답장**으로 올려요. 맥락은 그 시점의 최신 대화를 다시 가져와서 써요.
 6. **실패 처리.** 리서치 실패, 노트 없음, judge FAIL, 게시 실패, 2시간 타임아웃이면 답변 루틴에 FORWARD해요(최대 3회 재시도).
-7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(Gemma 4 12B IT가 70~90초 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요. 답장이 아닌 멘션만 있는 메시지가 앞 질문을 넘겨받아 대기열에 들어간 경우(bak47)에는, 그 앞 질문에 봇이 단 답도 "이미 답함"으로 봐요.
+7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(로컬 답변은 1분쯤 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요. 답장이 아닌 멘션만 있는 메시지가 앞 질문을 넘겨받아 대기열에 들어간 경우(bak47)에는, 그 앞 질문에 봇이 단 답도 "이미 답함"으로 봐요.
 8. **끼어들기 항목(bak50).** 봇을 부르지 않은 메시지에 끼어들기로 정해진 질문·기술 이야기도 같은 대기열에 들어와요(`kind`가 `interject`). 조사 후 답은 원 메시지에 대한 답장으로 올라가요. 만든 지 `interject_queue_max_age_s`(기본 1800초)를 넘긴 끼어들기 항목은 대화가 이미 지나갔다고 보고 조사 요청·답·넘기기 없이 `dropped`로 끝내요. 에이전트 시스템으로 넘길 때는 직접 호출이 아니라 끼어들기로 표시해요.
 9. **링크 항목(bak52).** 링크가 있는 질문·요청은 노트 검색 없이 곧바로 대기열에 들어와요([링크 먼저 리서치](message-flow.md#링크-먼저-리서치-bak52)). 항목에 `link_research: true`와 `urls`가 붙고, 웨이크에도 링크 목록과 "링크된 페이지를 먼저 읽고 관련 노트를 만들거나 보강하라"는 안내가 실려요. 같은 글이어도 링크가 다르면 중복으로 묶지 않아요. 후속 답변은 다른 항목과 같아요(링크를 뺀 질문으로 그 노트에서 Gemma 4 12B IT가 답하고, 실패하면 FORWARD). 대기열 타임아웃(`research_queue_timeout_h`, 2시간)은 그대로예요.
 10. **숫자·최신 정보 질문(bak53).** 하드 규칙 "숫자"나 "최신 정보·숫자·버전"에 걸린 질문·요청이 쓸 만한 노트가 없으면 대기열에 들어와요([숫자·최신 정보 질문도 먼저 리서치](message-flow.md#숫자최신-정보-질문도-먼저-리서치-bak53)). "~알고 싶어", "궁금" 같은 바람 표현도 질문·요청으로 봐요. 이후 처리는 다른 항목과 같아요.
@@ -64,11 +69,11 @@ stateDiagram-v2
 - 리서치 루틴은 자체 검색과 별도로 저장소를 조회해요(API 호출 없음):
   `cd /workspace/discord-relay && venv/bin/python search_store.py query "주제 키워드" -n 8` (`--days 30`, `--json` 가능), `recent`, `stats`.
 - API 키는 git 밖의 권한 600 파일에서 읽고, 오래되면 클라우드 비밀 저장소에서 다시 읽어요. 키는 로그·문서·채팅에 남기지 않아요.
-- 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`, `search_context_chars`.
+- 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`(4), `search_context_chars`(1200), `search_skip_on_strong_note`, `local_first_note_chars`(900), `local_first_rate_per_hour`(30).
 
 ## 페이지 본문 변환 (Microsoft MarkItDown, bak55)
 Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페이지를 받아 Markdown으로 바꿔 쌓아요(`page_markdown.py`, MarkItDown 0.1.10 + PDF 지원).
-- **답변을 늦추지 않아요.** 새 검색 결과가 저장되면 relay의 백그라운드 스레드가 깨어나 대기 중인 URL이 있을 때만 짧게 사는 별도 프로세스(`nice 10`, 락 파일로 하나만)를 띄워 최대 25개를 처리해요. MarkItDown과 PDF 도구(약 100MB)는 그 프로세스가 도는 동안에만 메모리를 써요. 로컬 답변은 이 작업을 기다리지 않아요. 방금 검색된 페이지는 아직 변환 전일 수 있어서, 그 답변은 API 발췌를 쓰고 다음 답변부터 본문을 써요.
+- **답변을 늦추지 않아요.** 새 검색 결과가 저장되면 relay의 백그라운드 스레드가 깨어나 대기 중인 URL이 있을 때만 짧게 사는 별도 프로세스(`nice 10`, 락 파일로 하나만)를 띄워 최대 25개를 처리해요. MarkItDown과 PDF 도구(약 100MB)는 그 프로세스가 도는 동안에만 메모리를 써요. 로컬 답변은 이 작업을 기다리지 않아요. 기다리는 건 상위 3개 미리 처리(bak56)뿐이에요. Gemma 4 12B IT가 답하기 전에 이번 검색의 상위 3개 페이지를 별도 프로세스에서 최대 `page_markdown_prefetch_deadline_s`(9초) 동안 변환하고, 그때까지 안 된 페이지는 API 발췌를 써요. 답변을 만드는 동안에는 이 백그라운드 작업이 멈춰요(`page_markdown_pause_while_answering`, 표식 파일 `search-store/answer.busy`).
 - **받아오는 규칙:** 요청 12초 제한, 페이지당 3MB 상한, http/https만, 공개 주소만(내부망·로컬·메타데이터 주소는 거부하고 리다이렉트마다 다시 검사), 전체 1초에 1요청 이하 + 같은 호스트는 4초 간격, 시간당 120건, 봇임을 밝히는 User-Agent. HTML·일반 텍스트·Markdown·PDF만 변환하고 그 밖의 형식은 건너뛰어요. 실패는 1시간·6시간·24시간 간격으로 최대 3번 다시 시도하고, 404/410·변환 불가 형식·본문 200자 미만(자바스크립트 전용·유료 벽)·오류 페이지는 최종 처리로 더 시도하지 않아요.
 - **정리:** HTML에서 내비게이션·헤더·푸터·사이드바·폼·스크립트·쿠키/동의/메뉴/공유 같은 블록을 먼저 걷어 내고, MarkItDown이 바꾼 뒤 이미지와 링크 주소를 지우고 빈 줄을 줄여요. 본문은 4만 자까지 저장해요.
 - **저장 위치:** `search-store/pages/<sha1(URL)>.md`(머리말: url, title, fetched_at KST, source_query, status, content_type, chars, truncated + 본문). `store.sqlite3`의 `pages`(URL당 한 줄: 상태, 제목, 파일 경로, 시도 횟수, 다음 시도 시각, 요약 600자)와 `chunks`(약 520자 단락과 단어 집합)에 이어져요. URL 기준 중복 없음. 변환된 페이지는 14일이 지났고 더 새로운 검색에서 다시 나왔을 때만 다시 받아요.
@@ -77,4 +82,4 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
   `cd /workspace/discord-relay && venv/bin/python search_store.py pages "키워드" -n 5` (제목, URL, 받은 시각, 맞는 단락; `--chars 600 --days 30 --per-page 2`),
   `venv/bin/python search_store.py page <URL 또는 해시 앞부분>` (한 페이지 전문, `--max-chars`),
   `venv/bin/python search_store.py fetch -n 10` (대기 중인 페이지를 지금 변환), `venv/bin/python page_markdown.py stats`.
-- **설정(재시작 없이 반영, 기본 켬):** `page_markdown_enabled`, `page_markdown_context`, `page_markdown_context_chars`(1200), `page_markdown_context_extra_pages`(2), `page_markdown_max_chars`(40000), `page_markdown_max_bytes`(3000000), `page_markdown_fetch_timeout_s`(12), `page_markdown_min_gap_s`(1.0), `page_markdown_host_gap_s`(4.0), `page_markdown_max_per_hour`(120), `page_markdown_refetch_days`(14), `page_markdown_max_attempts`(3), `page_markdown_batch`(25).
+- **설정(재시작 없이 반영, 기본 켬):** `page_markdown_enabled`, `page_markdown_context`, `page_markdown_context_chars`(1200), `page_markdown_context_extra_pages`(2), `page_markdown_max_chars`(40000), `page_markdown_max_bytes`(3000000), `page_markdown_fetch_timeout_s`(12), `page_markdown_min_gap_s`(1.0), `page_markdown_host_gap_s`(4.0), `page_markdown_max_per_hour`(120), `page_markdown_refetch_days`(14), `page_markdown_max_attempts`(3), `page_markdown_batch`(25), `page_markdown_prefetch_top_n`(3), `page_markdown_prefetch_deadline_s`(9), `page_markdown_pause_while_answering`(true).

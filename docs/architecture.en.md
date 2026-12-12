@@ -8,7 +8,11 @@
 discord-relay/                  # project layout (relative paths)
 ├─ relay.py                     # Discord gateway client, signal detection, batching, webhook POST, queue loop
 ├─ gate.py                      # decide(): rules + FrogNano-4B-2609 + Gemma 4 12B IT decisions
-├─ kb.py / kb_answer.py         # note retrieval (BM25) / note-based answer generation and review
+├─ kb.py / kb_answer.py         # note retrieval (BM25 + distinctive-name rule) / note-based answer generation, rule checks and judge
+├─ local_first.py               # local-first answers: note + Perplexity Search API results + page passages -> kb_answer
+├─ search_store.py              # Perplexity Search API client, accumulated search store, query cache and request caps
+├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background worker, top-3 prefetch
+├─ loop_watch.py                # event-loop / process stall logging (bak57)
 ├─ research_gate.py             # research wake decisions and POST
 ├─ research_queue.py            # research queue and follow-up answer tick
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
@@ -19,6 +23,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # hot-reloaded configuration
 ├─ knowledge/                   # knowledge notes (INDEX.md, research-log.md, per-topic .md, state.json)
+├─ search-store/                # search store (store.sqlite3, searches.jsonl, pages/)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
 ├─ run-llama.sh                 # starts the FrogNano-4B-2609 server (called by the watchdog)
@@ -30,7 +35,7 @@ local-llm/
 
 ### relay (`relay.py`)
 A discord.py gateway client (intents: guilds, guild_messages, message_content).
-- Detects the **signals** of every message and collects ordinary conversation into per-channel **batches** (whichever comes first: 90 s of quiet, 15 messages, or 5 minutes).
+- Detects the **signals** of every message and collects ordinary conversation into per-channel **batches** (whichever comes first: 45 s of quiet, or 20 s when the batch has technical signals; 15 messages; 4 minutes).
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
 - Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours).
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
@@ -45,17 +50,29 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 | Server | Port | Model | Purpose |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | Fast decisions. Output constrained by a grammar, thinking mode off |
-| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, judge. Lowered priority with `nice` |
+| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, greeting / small-talk / knowledge-list replies and their reviews, fallback judge for note and search answers. Lowered priority with `nice` |
 
-- Both bind to localhost only. Context 4096, `--parallel 1`, and a small prompt cache limit to prevent memory blowups.
-- Threads are FrogNano-4B-2609 `-t 4 -tb 4` and Gemma 4 12B IT `-t 4 -tb 4`, so the total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second. Now it is about 12 tokens when both run. The price is lower speed when one runs alone (for a ~1000-token prompt: FrogNano-4B-2609 about 147 → 107 tokens/s, Gemma 4 12B IT about 42 → 29 tokens/s).
+- Both bind to localhost only. Context 4096, `--parallel 1`, `--ctx-checkpoints 2` and a bounded prompt cache (`--cache-ram`: FrogNano-4B-2609 640 MB, Gemma 4 12B IT 256 MB). With the default (an 8 GB cache) FrogNano-4B-2609 once grew to 12 GB and was killed for lack of memory.
+- Threads: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. The generation threads (`-t`) are 4 + 4 so their total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second (now about 12). Since bak56 prompt processing (`-tb`) of Gemma 4 12B IT uses all 8 cores: a ~1100-token prompt went from 25 to 47 tokens/s, while FrogNano-4B-2609 running at the same time went from about 90 to 77 tokens/s. Generating the answer itself runs at about 4 tokens/s on the CPU and is the largest time cost.
+- **Prompt cache.** Every request sets `cache_prompt`, so the part of a prompt that is identical from the start to the previous request is not evaluated again (one slot per server). `--cache-ram` also keeps the evaluated state of older prompts, so FrogNano-4B-2609's different jobs (work type, classification, interjection) each reuse their fixed instruction part even when they alternate. That is why prompts put fixed instructions first and changing content last. The ~700-token system prompt of Gemma 4 12B IT's answer prompt is reused too. (The judge continuing the answer conversation, `judge_reuse_prefix`, is used only when the Gemma fallback judge runs because the Decisions API is unusable.)
 - FrogNano-4B-2609 calls use `_llm_lock`, and Gemma 4 12B IT calls use a separate `_answer_lock`. So name-call detection doesn't wait even when Gemma 4 12B IT is slow. The interjection decision waits only 2 seconds for its turn and otherwise skips quietly (default setting), and it never calls the model while a direct call is being processed, so it does not hold up name calls or direct calls.
-- If Gemma 4 12B IT is down or busy (wait limit exceeded), the answer is not handed to FrogNano-4B-2609 instead; it goes to the agent.
+- If Gemma 4 12B IT is down or busy (wait limit exceeded), the answer is not handed to FrogNano-4B-2609 instead; it goes to the agent. The judge for note and search answers is the Perplexity Decisions API and does not need Gemma 4 12B IT (Gemma is the fallback only when the API is unusable).
 - Disabling Gemma 4 12B IT: when a marker file exists, the start script doesn't launch the server.
 - The watchdog keeps each server alive by calling its `run-*.sh` every 30 seconds.
 
 ### Knowledge base (`knowledge/`, `kb.py`, `kb_answer.py`)
 Per-topic Markdown notes built up by the research routine, plus `INDEX.md`. For details, see [knowledge-and-research](knowledge-and-research.en.md).
+
+### Local-first answers, search and page text (`local_first.py`, `search_store.py`, `page_markdown.py`)
+`local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. `page_markdown.py` also runs a background worker that converts pending pages; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
+
+### External APIs (Perplexity)
+- **Search API** (`search_store.py`): search results for local-first answers, with hourly and daily request caps and a cache.
+- **Decisions API** (`kb_answer.py`): the judge for note and search answers, model `pplx-decider-v1.3`. The Gemma 4 12B IT judge takes over only when it is unusable.
+- Both use the same API key from a mode-600 file outside the repository. The text that leaves the box is limited ([safety](safety.en.md)).
+
+### Event-loop watch (`loop_watch.py`, bak57)
+Inside relay, a coroutine stamps the loop every 0.5 s and a separate thread watches it. It logs nothing normally; if the loop is blocked for more than 2 s it logs `loop-lag`, and if the whole process was frozen it logs `process-pause` in `relay.log` ([operations](operations.en.md#gateway-stall-diagnosis-bak57)).
 
 ### Research queue (`research_queue.py`)
 Queues technical questions that the notes don't cover, wakes the research routine, and once research is done, a local model posts a follow-up answer.
@@ -93,6 +110,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | event logs |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | name-call decisions, wake brief records |
 | `interject-log.jsonl` | relay | interjection decisions (probability, decision, rule comparison, fallback reason) |
+| `search-store/**` | relay, page worker | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
 | `knowledge/**` | research routine | notes, index, research log, read positions |

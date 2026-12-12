@@ -8,7 +8,11 @@
 discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ relay.py                     # 디스코드 게이트웨이 클라이언트, 신호 판정, 배치, 웹훅 POST, 큐 루프
 ├─ gate.py                      # decide(): 규칙 + FrogNano-4B-2609 + Gemma 4 12B IT 판단
-├─ kb.py / kb_answer.py         # 노트 검색(BM25) / 노트 기반 답변 생성·검수
+├─ kb.py / kb_answer.py         # 노트 검색(BM25 + 고유 이름 규칙) / 노트 기반 답변 생성·규칙 검사·판정
+├─ local_first.py               # 로컬 우선 답변: 노트 + Perplexity Search API 결과 + 페이지 구절 → kb_answer
+├─ search_store.py              # Perplexity Search API 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
+├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 작업, 상위 3개 미리 처리
+├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록 (bak57)
 ├─ research_gate.py             # 리서치 웨이크 판단과 POST
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
@@ -19,6 +23,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # 핫 리로드 설정
 ├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
+├─ search-store/                # 검색 저장소 (store.sqlite3, searches.jsonl, pages/)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
 ├─ run-llama.sh                 # FrogNano-4B-2609 서버 기동 (watchdog이 호출)
@@ -30,7 +35,7 @@ local-llm/
 
 ### relay (`relay.py`)
 discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content).
-- 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 90초 / 15개 / 5분 중 먼저 오는 것).
+- 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 45초, 기술 신호가 있으면 20초 / 15개 / 4분 중 먼저 오는 것).
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
 - 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관).
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
@@ -45,17 +50,29 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 | 서버 | 포트 | 모델 | 용도 |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
-| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, judge. `nice`로 우선순위를 낮춤 |
+| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, 인사·잡담·지식 목록 답변과 그 검수, 노트·검색 답변 판정의 대체 수단. `nice`로 우선순위를 낮춰요 |
 
-- 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, 프롬프트 캐시를 작게 제한해서 메모리 폭주를 막아요.
-- 스레드는 FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 4`로 합계를 코어 수(8) 안에 맞췄어요. 예전(`-t 8`과 `-t 4 -tb 6`)에는 둘이 동시에 돌 때 서로 CPU를 빼앗아 FrogNano-4B-2609의 생성 속도가 초당 약 3.4토큰까지 떨어졌어요. 지금은 동시에 돌려도 약 12토큰이에요. 대신 혼자 돌 때의 속도는 느려졌어요(약 1000토큰 프롬프트 기준 FrogNano-4B-2609 약 147 → 107토큰/초, Gemma 4 12B IT 약 42 → 29토큰/초).
+- 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, `--ctx-checkpoints 2`, 프롬프트 캐시 한도(`--cache-ram`: FrogNano-4B-2609 640MB, Gemma 4 12B IT 256MB)를 둬요. 기본값(캐시 8GB)에서는 FrogNano-4B-2609가 12GB까지 커져 메모리 부족으로 종료된 적이 있어요.
+- 스레드: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. 생성 스레드(`-t`)는 합계가 코어 수(8)를 넘지 않게 4+4로 두었어요. 예전(`-t 8`과 `-t 4 -tb 6`)에는 둘이 동시에 돌 때 서로 CPU를 빼앗아 FrogNano-4B-2609의 생성 속도가 초당 약 3.4토큰까지 떨어졌어요(지금은 약 12토큰). 프롬프트 처리(`-tb`)는 bak56부터 Gemma 4 12B IT가 8코어를 모두 써서 약 1100토큰 프롬프트가 초당 25 → 47토큰이 됐고, 동시에 돌 때 FrogNano-4B-2609는 초당 약 90 → 77토큰이에요. 답변 생성 자체는 CPU에서 초당 약 4토큰 안팎이라 가장 큰 시간 비용이에요.
+- **프롬프트 캐시.** 모든 요청에 `cache_prompt`를 켜서, 직전 요청과 앞에서부터 똑같은 구간은 다시 계산하지 않아요(서버당 슬롯 1개). `--cache-ram`은 예전 프롬프트의 계산 결과도 메모리에 보관해서, FrogNano-4B-2609의 서로 다른 작업(작업 유형, 분류, 끼어들기)이 번갈아 돌아도 각자의 고정된 지시문 부분은 재사용돼요. 그래서 프롬프트는 고정 지시문을 앞에, 바뀌는 내용을 뒤에 둬요. Gemma 4 12B IT의 답변 프롬프트도 약 700토큰의 시스템 프롬프트 부분이 재사용돼요. (`judge_reuse_prefix`로 판정이 답변 대화를 이어받는 방식은 Decisions API를 쓸 수 없어 Gemma 판정으로 돌아갈 때만 쓰여요.)
 - FrogNano-4B-2609 호출은 `_llm_lock`, Gemma 4 12B IT 호출은 별도의 `_answer_lock`을 써요. 끼어들기 판단은 차례를 2초만 기다리고, 못 받으면 조용히 건너뛰어서(기본 설정) 이름 호출과 직접 호출을 막지 않아요. 직접 호출 처리 중에는 아예 모델을 부르지 않아요. 그래서 Gemma 4 12B IT가 느려도 이름 호출 판단은 기다리지 않아요.
-- Gemma 4 12B IT가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano-4B-2609에 대신 시키지 않고 에이전트에게 넘겨요.
+- Gemma 4 12B IT가 죽었거나 바쁘면(대기 한도 초과) 답을 FrogNano-4B-2609에 대신 맡기지 않고 에이전트로 넘겨요. 노트·검색 답변의 판정은 Gemma 4 12B IT 없이 Perplexity Decisions API가 맡아요(Gemma 대체는 API를 쓸 수 없을 때만).
 - Gemma 4 12B IT 끄기: 표식 파일을 만들면 기동 스크립트가 서버를 띄우지 않아요.
 - 각 서버는 워치독이 30초마다 `run-*.sh`를 호출해서 살아 있게 해요.
 
 ### 지식 베이스 (`knowledge/`, `kb.py`, `kb_answer.py`)
 리서치 루틴이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+
+### 로컬 우선 답변·검색·페이지 본문 (`local_first.py`, `search_store.py`, `page_markdown.py`)
+`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`는 대기 중인 페이지를 변환하는 백그라운드 작업도 돌리는데, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+
+### 외부 API (Perplexity)
+- **Search API** (`search_store.py`): 로컬 우선 답변의 검색 결과. 시간·일 단위 요청 한도와 캐시가 있어요.
+- **Decisions API** (`kb_answer.py`): 노트·검색 답변의 판정, 모델 `pplx-decider-v1.3`. 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가요.
+- 둘은 저장소 밖 권한 600 파일의 같은 API 키를 써요. 밖으로 나가는 텍스트는 제한돼요([safety](safety.md)).
+
+### 이벤트 루프 감시 (`loop_watch.py`, bak57)
+relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지켜봐요. 평소에는 아무것도 기록하지 않고, 루프가 2초 넘게 막히면 `loop-lag`, 프로세스 전체가 멈췄으면 `process-pause`를 `relay.log`에 남겨요([operations](operations.md#게이트웨이-멈춤-진단-bak57)).
 
 ### 리서치 대기열 (`research_queue.py`)
 노트에 없는 기술 질문을 줄 세워 두고 리서치 루틴을 깨우고, 끝나면 로컬 모델이 후속 답변을 달아요.
@@ -93,6 +110,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
 | `interject-log.jsonl` | relay | 끼어들기 판단 (확률, 결정, 규칙 비교, 대체 이유) |
+| `search-store/**` | relay, 페이지 작업 | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
 | `knowledge/**` | 리서치 루틴 | 노트, 목차, 리서치 로그, 커서 |
