@@ -21,6 +21,13 @@ tail -f relay.log
 ## Watchdog (`watchdog.sh`)
 Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check the 45-minute research refresh script (bak62, started if missing) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
 
+### Watchdog routine (2026-12-13)
+`watchdog.sh` keeps processes alive every 30 seconds; the watchdog routine takes a wider look every 15 minutes. It was added at the owner's request.
+- **Checks:** abnormal exits (processes, local model servers, heartbeat, errors in logs, research runs that never ended or failed), stuck waits (locks with a dead owner, queue and local fallback queue items unanswered for more than 20 minutes, engine processes past their timeout), and slow replies (decisions over 120 seconds, frontier forwards over 300 seconds).
+- **Fixes:** only safe ones, at most once per problem per hour: run `watchdog.sh`, restart only the relay when the heartbeat is stale, remove a lock whose owner process is gone, and kill an engine process past its timeout + 2 minutes.
+- **Never:** edits code, config, prompts or docs, calls webhooks, or posts to Discord. If a code change is needed it only records a suggestion.
+- **Records:** one line per run in `watchdog-routine.jsonl`, state in `watchdog-routine.state.json`. It does not report in chat.
+
 ## Logs and state
 
 | File | Contents |
