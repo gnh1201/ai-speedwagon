@@ -50,6 +50,7 @@ tail -f relay.log
 | `mention_reply_test45.py` | 멘션만 있는 답장, 이중 답변 방지 |
 | `name_call_fallback_test46.py` | 이름 호출 모델 실패 시 규칙 판단 (모델 모의) |
 | `bak56_test.py` | 노트 이름 가드·가산점·재작성 중 이전 내용 유지, 검수 프롬프트 재사용, 상위 페이지 먼저 처리, 답변 중 백그라운드 작업 멈춤 (8개) |
+| `judge_decisions_test59.py` | Decisions API 검수: PASS/FAIL 매핑, FAIL은 최종, 시간 초과·HTTP 500·키 없음·형식 오류·쿨다운 때 Gemma 대체, 실제 API 호출 1회 (8개) |
 | `page_markdown_test55.py` | 페이지 받기·MarkItDown 변환(HTML·PDF)·정리, 저장·재시도·내부망 거부, 속도 제한, 단락 검색과 답변 블록, 로컬 답변 연결 (네트워크 모의, 8개) |
 | `model_mention_test51.py` | AI 제품·모델 이름만 언급한 글의 노트 답변·리서치 대기열, 봇 자신을 향한 질문은 FORWARD, 자기 정체를 말하는 답 버리기 |
 | `interject_followup_test58.py` | 짧은 후속 요청의 질문 복원(끼어들기·직접 호출), 답할 게 없으면 SKIP, 끄는 스위치, 작업 요청은 계속 FORWARD (8개) |
@@ -83,6 +84,7 @@ tail -f relay.log
 | `name_call`, `wake_brief`, `research_wake` | 이름 호출 / 브리프 / 리서치 웨이크 |
 | `name_call_rule_fallback` | 이름 호출 모델이 실패하면 규칙으로 판단 (끄면 "부르지 않음"으로 처리) |
 | `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | 답변 전 상위 페이지 변환 개수(0이면 끔) / 검수가 답변 대화를 이어받기(false면 예전 별도 검수 프롬프트) |
+| `judge_backend`, `judge_decisions_model`, `judge_decisions_timeout_s`, `judge_decisions_cooldown_s`, `judge_decisions_fail_threshold` | 검수 백엔드(`decisions` = Perplexity Decisions API, `gemma` = Gemma 4 12B IT만), 모델(`pplx-decider-v1.3`), 시간 제한 3.5초, 실패 뒤 Gemma 직행 60초, FAIL 확률 기준 0.5. API를 쓸 수 없을 때만 Gemma로 돌아가요 |
 | `page_markdown_enabled`, `page_markdown_context` | 검색 결과 페이지의 백그라운드 변환·축적 / 로컬 답변이 변환 본문 단락을 쓰기 (각각 끄려면 false, 나머지 한도는 [knowledge-and-research](knowledge-and-research.md#페이지-본문-변환-microsoft-markitdown-bak55)) |
 | `interject_model` | 끼어들기를 FrogNano-4B-2609가 판단 (끄면 예전 정규식 빠른 경로). `interject_threshold`(0.7)로 기준값 조절 |
 | `interject_rule_fallback` | 끼어들기 모델이 실패했을 때 true면 예전 정규식 규칙이 판단, false(지금 설정)면 조용히 건너뜀 |

@@ -50,6 +50,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
 | `name_call_fallback_test46.py` | Rule decision when the name-call model fails (model mocked) |
 | `bak56_test.py` | Note name guard, boosts, previous version kept during a rewrite, judge prompt reuse, top-page prefetch, background worker pause (8 samples) |
+| `judge_decisions_test59.py` | Decisions API judge: PASS/FAIL mapping, FAIL is final, Gemma fallback on timeout / HTTP 500 / no key / malformed response / cooldown, one real API call (8 samples) |
 | `page_markdown_test55.py` | Page fetch, MarkItDown conversion (HTML, PDF) and cleaning, storage, retries and internal-address refusal, rate limits, passage search and answer block, local-answer wiring (network mocked, 8 samples) |
 | `model_mention_test51.py` | Note answer and research queue for messages that only mention AI product or model names, questions about the bot itself stay FORWARD, dropping answers that state the bot's identity |
 | `interject_followup_test58.py` | Question restored for a short follow-up (interjection and direct call), SKIP when nothing is answerable, the switches, work requests still FORWARD (8 samples) |
@@ -83,6 +84,7 @@ There are two ways.
 | `name_call`, `wake_brief`, `research_wake` | Name calls / brief / research wake |
 | `name_call_rule_fallback` | Rules decide when the name-call model fails (off: treated as "not a call") |
 | `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | Pages converted before answering (0 = off) / judge continues the answer conversation (false = the old separate judge prompt) |
+| `judge_backend`, `judge_decisions_model`, `judge_decisions_timeout_s`, `judge_decisions_cooldown_s`, `judge_decisions_fail_threshold` | Judge backend (`decisions` = Perplexity Decisions API, `gemma` = Gemma 4 12B IT only), model (`pplx-decider-v1.3`), timeout 3.5 s, direct-to-Gemma window after a failure 60 s, FAIL probability threshold 0.5. Gemma is used only when the API is unusable |
 | `page_markdown_enabled`, `page_markdown_context` | Background conversion and accumulation of result pages / local answers use converted page passages (false to turn each off; other limits in [knowledge-and-research](knowledge-and-research.en.md#page-text-via-microsoft-markitdown-bak55)) |
 | `interject_model` | FrogNano-4B-2609 decides interjections (off: the old regex fast paths). `interject_threshold` (0.7) sets the threshold |
 | `interject_rule_fallback` | If the interjection model fails: true = the old regex rules decide, false (current setting) = skip quietly |

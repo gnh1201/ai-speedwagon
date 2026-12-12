@@ -54,6 +54,7 @@ flowchart LR
 4. A separate routine does the research and builds it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 
 - **bak58 interjections use the same path:** an interjection goes note answer → local first → research queue like the other paths and is skipped quietly when nothing is answerable. A short follow-up such as "answer again" uses the preceding question and the bot's earlier answer as context.
+- **bak59 the judge is the Perplexity Decisions API:** `pplx-decider-v1.3` judges note and search answers, cutting about 15 s to about 0.3 s. The Gemma 4 12B IT judge runs only when the API is unusable. The note excerpt, question and answer are sent to the external API.
 - **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers through judge prompt-cache reuse and server settings.
 - **bak55 page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research routines use those passages.
 - **bak54 local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
