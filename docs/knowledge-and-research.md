@@ -57,3 +57,11 @@ stateDiagram-v2
 
 ## 신호 기반 리서치 웨이크 (`research_gate.py`)
 대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 루틴을 깨우고(웨이크 간 최소 5분), 시크릿은 호출 시점에 파일에서 읽어 로그에 남기지 않아요. 이 버퍼는 답변 게이트와 독립이에요.
+
+## 축적 검색 저장소 (`search_store.py`, bak54)
+- Perplexity Search API 결과는 모두 `/workspace/discord-relay/search-store/`에 쌓여요. `store.sqlite3`(검색어, 결과는 URL 기준 하나로 합침, 검색어-결과 연결)와 `searches.jsonl`(API 검색어 한 줄씩: 시간, 검색어, 메시지 해시, URL, 제목)이에요. 원래 메시지 식별자는 저장하지 않고 단방향 해시만 남겨요.
+- 로컬 답변은 이번 검색 결과와 함께 예전에 쌓인 관련 결과도 근거로 써요.
+- 리서치 루틴은 자체 검색과 별도로 저장소를 조회해요(API 호출 없음):
+  `cd /workspace/discord-relay && venv/bin/python search_store.py query "주제 키워드" -n 8` (`--days 30`, `--json` 가능), `recent`, `stats`.
+- API 키는 git 밖의 권한 600 파일에서 읽고, 오래되면 클라우드 비밀 저장소에서 다시 읽어요. 키는 로그·문서·채팅에 남기지 않아요.
+- 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`, `search_context_chars`.

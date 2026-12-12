@@ -111,6 +111,24 @@ A question or request caught by the hard rule "numbers" or "current events / num
 - **Still FORWARD as before:** number statements that are not questions ("128기가 통합메모리 머신에 다들어갈거 같아요"), questions about the bot itself, work requests, repository modification requests, the money, leak, career, correction/disagreement and code rules, link/media/file references, and cases where a note answer was dropped by a fact check (for example a past date written in the present tense).
 - Setting `fact_rule_research_first` to false restores the old behavior (including the old question/request check) with no restart.
 
+### Local-first answers + Perplexity Search API (bak54)
+Config `local_first` (default on). The routine answers directly only **requests that need real work** (changing code or files, handling a PR, issue or commit, deploying, building or running tests, inspecting a specific log or file, checking the bot's server). Gemma 4 12B IT answers everything else locally.
+
+1. The FrogNano-4B-2609 work-type call now returns **the label plus 0–3 search queries (Korean/English)** in one call (`frognano_search_queries`). A grammar fixes the format; for WORK the model stops after the label. Compared with a second call, the prompt is processed once and work requests cost nothing extra. With no queries, the message without request phrasing becomes the query.
+2. Each query is first looked up in the accumulated store (identical or similar query within 72 h, 6 h for fresh-information questions); only missing ones call the Perplexity Search API, one query per request. The API accepts up to five queries per request but merges their results into one list, so queries are sent separately to file results under their own query. Hourly and daily request caps apply, and a strongly matching note skips the API unless the question is about fresh information.
+3. Gemma 4 12B IT answers from the best note excerpt + this search + earlier related stored results (deduplicated by URL), through the existing intent restatement, reply rules, self-identity filters and fact-check judge.
+4. A rejected answer goes to the research queue (for questions/requests), otherwise FORWARD.
+
+What happens to the hard rules that used to always forward:
+
+| Rule | bak54 |
+|---|---|
+| money, leaks/security, career, corrections, long messages, code, repo requests, link/file mentions, numbers/fresh info, requests | FrogNano-4B-2609 decides WORK/RESEARCH; RESEARCH -> local-first answer, WORK -> FORWARD |
+| mention only | unchanged (conversation-context path) |
+| image/attachment | unchanged FORWARD (no local image reading) |
+| questions about the bot itself (identity, internals, routines/webhooks, questions addressing the bot in the second person) | unchanged (identity guard + playful reply, or FORWARD); never searched |
+| link + question | unchanged bak52 link research first |
+
 ### Stage 4 — Hard rules + FrogNano-4B-2609 classification
 - If a hard rule matches (links, code, numbers/amounts, leaks, repos, careers, the bot's internal structure, corrections/rebuttals, etc.), the label is HARD. A question or request with a link is handled first by "link research first" just above and does not get this far (the link rule applies only when that path is off or not used).
 - Otherwise FrogNano-4B-2609 labels the message as **SOCIAL / TECH / HARD** (TECH requires a second YES confirmation). If unclear: FORWARD.

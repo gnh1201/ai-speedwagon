@@ -57,3 +57,11 @@ stateDiagram-v2
 
 ## Signal-based research wake (`research_gate.py`)
 Separately from the queue, new messages in the watched channels are collected in a buffer and checked about every 5 minutes. Greetings, thanks, laughter and very short posts are discarded; links, code, technical terms, versions, incidents, careers and product names are treated as worth researching. Ambiguous cases are decided YES/NO by FrogNano-4B-2609, and on a model error, a post with 20 or more meaningful characters passes. The research routine is woken only when there is something to research (at least 5 minutes between wakes), and the secret is read from a file at call time and never logged. This buffer is independent of the answer gate.
+
+## Accumulated search store (`search_store.py`, bak54)
+- Every Perplexity Search API result is kept in `/workspace/discord-relay/search-store/`: `store.sqlite3` (queries, results deduplicated by URL, query-result links) and `searches.jsonl` (one line per API query: time, query, message hash, URLs, titles). Message identifiers are not stored, only a one-way hash.
+- Local answers use this search and earlier related stored results.
+- The research routines query the store in addition to their own searches (no API call):
+  `cd /workspace/discord-relay && venv/bin/python search_store.py query "topic keywords" -n 8` (`--days 30`, `--json`), `recent`, `stats`.
+- The API key is read from a mode-600 file outside git and refreshed from the cloud secret store when stale. It never appears in logs, docs or chat.
+- Config: `search_enabled`, `search_store_context`, `search_max_queries_per_msg` (3), `search_max_results` (5), `search_max_requests_per_hour` (30), `search_max_requests_per_day` (300), `search_cache_h` (72), `search_cache_h_realtime` (6), `search_context_results`, `search_context_chars`.

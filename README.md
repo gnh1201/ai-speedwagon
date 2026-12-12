@@ -54,6 +54,8 @@ flowchart LR
 3. 결과는 **LOCAL**(로컬 모델이 바로 답), **QUEUE**(리서치 후 로컬 모델이 이어서 답), **FORWARD**(에이전트에게 전달), **SKIP**(아무것도 안 함) 중 하나예요.
 4. 리서치는 별도 루틴이 지식 노트로 쌓고, 끝나면 relay가 그 노트로 원래 질문에 후속 답변을 달아요.
 
+- **bak54 로컬 우선:** 작업 요청만 루틴이 답하고, 나머지는 Gemma 4 12B IT가 노트 + Perplexity Search API 결과(축적 저장소)로 답해요.
+
 ## 문서 / Docs
 
 - [docs/architecture.md](docs/architecture.md) — 구성 요소, 포트, 데이터 파일
