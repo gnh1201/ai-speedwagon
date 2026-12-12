@@ -4,7 +4,7 @@
 
 ## Starting and stopping
 
-Required environment variables: the Discord bot token, the answer routine webhook secret (values are not kept in the documentation). The secret for research wakes is read from a file with mode 600.
+Required environment variables: the Discord bot token, the answer routine webhook secret (values are not kept in the documentation). Research wakes no longer use a webhook since bak62.
 
 ```bash
 cd discord-relay
@@ -19,7 +19,7 @@ tail -f relay.log
 - The Python virtual environment can be recreated with `python3 -m venv venv && venv/bin/pip install discord.py requests`. Page conversion (`page_markdown.py`) also needs MarkItDown with PDF support. The Perplexity API key is read from a mode-600 file.
 
 ## Watchdog (`watchdog.sh`)
-Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
+Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check the 15-minute research refresh script (bak62, started if missing) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
 
 ## Logs and state
 
@@ -31,6 +31,7 @@ Every 30 seconds: check the relay process + if the `heartbeat` file is older tha
 | `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | Research wake decisions, name-call decisions (RULE_YES/RULE_NO when the model fails), brief records |
 | `interject-log.jsonl` | One line per interjection decision: P(INTERJECT), decision, what the rules would have done, fallback reason, latency |
 | `search-store/` | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), the `answer.busy` marker that pauses the background worker during an answer |
+| research job folder `runs.jsonl`, `logs/`, `scheduler.log` | research job (supplementary frontier model) records: start/end/skip, exit code, duration, timed out or not, number of completion lines added / full output per run / output of the scheduled-run script (bak62) |
 | `usage_notice.log`, `keepawake.log` | Notice script, device suspension detection |
 | Local model logs | Per-model-server logs and keepalive logs |
 
@@ -67,6 +68,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `interject_replay47.py` | The 176 held-out messages replayed through the live code path with FrogNano-4B-2609 |
 | `mention_prev_test47.py` | A separate mention after a question (real incident messages, read-only), coalescing wakes |
 | `test_direct.py` | Direct-call path (offline) |
+| `nudge_test61.py` | Recognising nudges and follow-ups with no content of their own, and resolving them to an earlier request (bak61) |
 
 The work type evaluation uses a dataset of real messages labeled by a human (rule-based: 78% → work type model + strong rules: 96%, 127 cases in total. Real work requests wrongly sent to research: 9 → 1 out of 44).
 
@@ -135,7 +137,7 @@ Features were added in `bakNN` units at the owner's request.
 | bak52 | a question or request with a link goes straight to the research queue with no note lookup → link read and note updated → local answer / questions about the bot itself, work requests and repository modification requests stay FORWARD |
 | bak53 | a question or request caught by the numbers / fresh-information / versions hard rule with no usable note goes to the research queue → answered locally after research / forms like "알고 싶어·궁금" now count as requests / a strong note still gives the local note answer |
 | bak54 | local-first answers: the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated search store); FrogNano-4B-2609 also writes the search queries in its work-type call |
-| bak55 | pages behind Search API results are fetched and converted to Markdown with MarkItDown and accumulated (background); local answers and the research-routine commands (search_store.py pages / page) use the page passages |
+| bak55 | pages behind Search API results are fetched and converted to Markdown with MarkItDown and accumulated (background); local answers and the research-job commands (search_store.py pages / page) use the page passages |
 | bak56 | top 3 result pages converted before answering / notes that lack the question's distinctive name are not picked / judge reuses the prompt cache, Gemma 4 12B IT -tb 8, FrogNano-4B-2609 cache 640 MB for faster answers |
 | bak57 | gateway stall watchdog (loop_watch): tells a blocked loop from a frozen box in the log |
 | bak58 | interjections use the same order as the other paths (note answer → local first → research queue), a quiet SKIP when nothing is answerable / a follow-up like "answer again" uses the preceding question and the bot's earlier answer as context |
@@ -167,6 +169,7 @@ When a question had entered the research queue and the asker then replied with o
 - The next time the connection stalls, these two lines in `relay.log` show whether our code or a frozen box is to blame. Test: `loop_watch_test57.py` (5 samples).
 
 ## Known limitations
+- **The answer routine is paused because its usage ran out (since 2026-12-12 21:11 KST).** Since then every FORWARD sent to the answer routine webhook has been rejected with HTTP 400, so messages the routine would answer (work requests, images, questions the local models couldn't answer, items forwarded from the queue) get no reply. If a direct call goes unanswered for more than 15 minutes, `usage_notice.py` replies "지금은 응답할 수 없는 상태예요." ("I can't respond right now."). Local answers, research-queue follow-up answers and the research jobs are not affected.
 - Research jobs (bak62) use the supplementary frontier model's plan usage limits. When a limit is hit the run fails, and queue items go to the answer routine after 2 hours.
 - A local-first answer takes about a minute on the CPU-only box (answer writing, 35–60 s, is the largest part). It takes longer when the box is under high load or briefly frozen.
 - The judge needs network access and a valid API key. When it is unusable the Gemma judge, about 15 s, runs again (and for 60 s after a failure Gemma is used directly).

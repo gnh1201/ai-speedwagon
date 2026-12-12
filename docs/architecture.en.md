@@ -13,7 +13,8 @@ discord-relay/                  # project layout (relative paths)
 ├─ search_store.py              # Perplexity Search API client, accumulated search store, query cache and request caps
 ├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background worker, top-3 prefetch
 ├─ loop_watch.py                # event-loop / process stall logging (bak57)
-├─ research_gate.py             # research wake decisions and POST
+├─ research_gate.py             # research wake decisions and starting the research job (bak62)
+├─ research job folder/         # run.py (signal/scheduled/precheck), scheduler.sh, saved instructions, runs.jsonl, logs/ (bak62)
 ├─ research_queue.py            # research queue and follow-up answer tick
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
@@ -61,7 +62,7 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 - The watchdog keeps each server alive by calling its `run-*.sh` every 30 seconds.
 
 ### Knowledge base (`knowledge/`, `kb.py`, `kb_answer.py`)
-Per-topic Markdown notes built up by the research routine, plus `INDEX.md`. For details, see [knowledge-and-research](knowledge-and-research.en.md).
+Per-topic Markdown notes built up by the research jobs (supplementary frontier model), plus `INDEX.md`. For details, see [knowledge-and-research](knowledge-and-research.en.md).
 
 ### Local-first answers, search and page text (`local_first.py`, `search_store.py`, `page_markdown.py`)
 `local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. `page_markdown.py` also runs a background worker that converts pending pages; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
@@ -75,19 +76,19 @@ Per-topic Markdown notes built up by the research routine, plus `INDEX.md`. For 
 Inside relay, a coroutine stamps the loop every 0.5 s and a separate thread watches it. It logs nothing normally; if the loop is blocked for more than 2 s it logs `loop-lag`, and if the whole process was frozen it logs `process-pause` in `relay.log` ([operations](operations.en.md#gateway-stall-diagnosis-bak57)).
 
 ### Research queue (`research_queue.py`)
-Queues technical questions that the notes don't cover, wakes the research routine, and once research is done, a local model posts a follow-up answer.
+Queues technical questions that the notes don't cover, starts the research job, and once research is done, a local model posts a follow-up answer.
 
 ### Routines and research jobs
 Answers are handled by an agent-system routine; since bak62, research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.
 
-1. **Answer routine** — woken by the relay webhook. It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
+1. **Answer routine** — woken by the relay webhook. **It is currently paused because its usage ran out (since 2026-12-12 21:11 KST; the webhook rejects with HTTP 400).** It reads the conversation context and the `brief` (note excerpts) and posts a reply with `reply.py`. Requests to modify a repo are handled with a PR (main community server only). On additional servers it only replies directly.
 2. **Signal-based research job** (supplementary frontier model since bak62, `run.py signal`) — relay starts it in the background as soon as there is a signal worth researching or a question enters the queue (no webhook). It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
 3. **15-minute research refresh job** (supplementary frontier model since bak62, `run.py scheduled`) — `scheduler.sh`, kept alive by the watchdog, runs it every 15 minutes. A script first does a cheap check of the queue and of notes due for a refresh; when there is nothing to do it exits without calling the model. Otherwise It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
 
 Only one research job runs at a time (file lock); a signal that arrives during a run is not dropped but kept and run once more afterwards. Time limits are 15 minutes for signal runs and 10 for scheduled runs; each run is recorded in `runs.jsonl` with its full output in `logs/`. The routine and the research jobs coordinate with relay **only through files** (the queue file belongs to relay; the research job appends to the completion file). Neither needs to know the other's internals.
 
 ### Watchdog (`watchdog.sh`)
-Every 30 seconds it checks the relay process and its heartbeat. If the process is gone or the heartbeat hasn't been updated for more than 180 seconds, it restarts relay, and it also keeps the usage notice script, the local model servers and keepawake alive. `start.sh` starts the watchdog only if it isn't already running.
+Every 30 seconds it checks the relay process and its heartbeat. If the process is gone or the heartbeat hasn't been updated for more than 180 seconds, it restarts relay, and it also keeps the usage notice script, the local model servers, the 15-minute research refresh script (bak62) and keepawake alive. `start.sh` starts the watchdog only if it isn't already running.
 
 ### Helper scripts
 - `reply.py` — posts replies. It skips if the message was already answered (duplicate) or if, without `--direct`, it posted in the same channel within the last 120 seconds. Only user mentions are allowed; `@everyone`, `@here` and role mentions are blocked. The author of the replied-to message is not notified.
@@ -105,15 +106,16 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `gate-log.jsonl` | relay | decision records: decision, reason, label, work type, note-answer details, server name |
 | `gate_skipped.json` | relay | messages handled locally by gate, which the notice script should skip |
 | `research_buffer.json`, `research_state.json` | relay | research signal buffer, last wake time |
-| `research-queue.jsonl` | relay (routines only read it) | queue items and their status |
-| `research-done.jsonl` | research routine (append only) | item completion/failure records |
+| `research-queue.jsonl` | relay (research jobs only read it) | queue items and their status |
+| `research-done.jsonl` | research job (append only) | item completion/failure records |
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | event logs |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | name-call decisions, wake brief records |
 | `interject-log.jsonl` | relay | interjection decisions (probability, decision, rule comparison, fallback reason) |
 | `search-store/**` | relay, page worker | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
-| `knowledge/**` | research routine | notes, index, research log, read positions |
+| `knowledge/**` | research jobs, answer routine (`참조` entries) | notes, index, research log, read positions |
+| research job folder `runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration), full output, received wake payloads (bak62) |
 
 ## Secrets
 The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes.

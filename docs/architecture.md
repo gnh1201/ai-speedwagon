@@ -13,7 +13,8 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ search_store.py              # Perplexity Search API 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
 ├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 작업, 상위 3개 미리 처리
 ├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록 (bak57)
-├─ research_gate.py             # 리서치 웨이크 판단과 POST
+├─ research_gate.py             # 리서치 웨이크 판단과 리서치 작업 실행 (bak62)
+├─ 리서치 작업 폴더/               # run.py(signal/scheduled/precheck), scheduler.sh, 저장된 지침, runs.jsonl, logs/ (bak62)
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
@@ -61,7 +62,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 - 각 서버는 워치독이 30초마다 `run-*.sh`를 호출해서 살아 있게 해요.
 
 ### 지식 베이스 (`knowledge/`, `kb.py`, `kb_answer.py`)
-리서치 루틴이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+리서치 작업(보조 프론티어 모델)이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 로컬 우선 답변·검색·페이지 본문 (`local_first.py`, `search_store.py`, `page_markdown.py`)
 `local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`는 대기 중인 페이지를 변환하는 백그라운드 작업도 돌리는데, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
@@ -75,19 +76,19 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지켜봐요. 평소에는 아무것도 기록하지 않고, 루프가 2초 넘게 막히면 `loop-lag`, 프로세스 전체가 멈췄으면 `process-pause`를 `relay.log`에 남겨요([operations](operations.md#게이트웨이-멈춤-진단-bak57)).
 
 ### 리서치 대기열 (`research_queue.py`)
-노트에 없는 기술 질문을 줄 세워 두고 리서치 루틴을 깨우고, 끝나면 로컬 모델이 후속 답변을 달아요.
+노트에 없는 기술 질문을 줄 세워 두고 리서치 작업을 실행하고, 끝나면 로컬 모델이 후속 답변을 달아요.
 
 ### 루틴과 리서치 작업
 답변은 에이전트 시스템의 루틴이 맡고, 리서치는 bak62부터 이 서버에서 직접 도는 **보조 프론티어 모델** 작업이 맡아요. 셋 다 같은 파일 약속을 따라요.
 
-1. **답변 루틴** — relay 웹훅으로 깨어나요. 대화 맥락과 `brief`(노트 발췌)를 읽고, `reply.py`로 답글을 올려요. 레포 수정 요청은 PR로 처리해요(메인 커뮤니티 서버만). 추가 서버에서는 직접 답글만 해요.
+1. **답변 루틴** — relay 웹훅으로 깨어나요. **지금은 사용량 소진으로 멈춰 있어요(2026-12-12 21:11 KST부터, 웹훅이 HTTP 400으로 거부).** 대화 맥락과 `brief`(노트 발췌)를 읽고, `reply.py`로 답글을 올려요. 레포 수정 요청은 PR로 처리해요(메인 커뮤니티 서버만). 추가 서버에서는 직접 답글만 해요.
 2. **신호 기반 리서치 작업** (bak62부터 보조 프론티어 모델, `run.py signal`) — 리서치할 만한 신호가 있거나 대기열에 질문이 들어오면 relay가 백그라운드로 바로 실행해요(웹훅 없음). 대기열 질문과 채팅에서 나온 기술 주제를 조사해 `knowledge/` 노트로 정리하고, `state.json`에 채널별 커서를 저장해요.
 3. **15분 주기 리서치 갱신 작업** (bak62부터 보조 프론티어 모델, `run.py scheduled`) — watchdog가 살려 두는 `scheduler.sh`가 15분마다 실행해요. 먼저 스크립트가 대기열과 갱신 대상 노트를 싸게 확인하고, 할 일이 없으면 모델을 부르지 않고 끝나요. 할 일이 있으면 먼저 대기열에 남은 질문을 처리하고, 이어서 최근 5시간 안에 실제로 읽힌 노트(답변 루틴의 `참조` 기록, 로컬 노트 답변 조회)만 골라 내용이 오래되었는지 확인하고 보강해요. 15분 안에 수정됐거나 갱신한 지 60분이 안 된 노트는 건너뛰고, 한 번에 최대 2개만 갱신해요. 대상이 없으면 바로 끝나요.
 
 리서치 작업은 한 번에 하나만 돌고(파일 잠금), 실행 중에 온 신호는 버리지 않고 모아 두었다가 끝난 뒤 한 번 더 실행해요. 시간 제한은 신호 15분, 정기 10분이고, 실행 기록은 `runs.jsonl`, 전체 출력은 `logs/`에 남아요. 루틴과 리서치 작업은 relay와 **파일로만** 약속을 맺어요(대기열 파일은 relay 소유, 완료 파일은 리서치 작업이 추가). 서로의 내부를 몰라도 돼요.
 
 ### 워치독 (`watchdog.sh`)
-30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트와 로컬 모델 서버, keepawake를 함께 살려 둬요. `start.sh`는 워치독이 없을 때만 띄워요.
+30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, 15분 리서치 갱신 스크립트(bak62), keepawake를 함께 살려 둬요. `start.sh`는 워치독이 없을 때만 띄워요.
 
 ### 보조 스크립트
 - `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.
@@ -105,15 +106,16 @@ relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지�
 | `gate-log.jsonl` | relay | 판단 기록: 결정, 이유, 라벨, 작업 유형, 노트 답변 정보, 서버 이름 |
 | `gate_skipped.json` | relay | gate가 로컬에서 처리해 안내 스크립트가 건너뛸 메시지 |
 | `research_buffer.json`, `research_state.json` | relay | 리서치 신호 버퍼, 마지막 웨이크 시각 |
-| `research-queue.jsonl` | relay (루틴은 읽기만) | 대기열 항목과 상태 |
-| `research-done.jsonl` | 리서치 루틴 (추가만) | 항목 완료/실패 기록 |
+| `research-queue.jsonl` | relay (리서치 작업은 읽기만) | 대기열 항목과 상태 |
+| `research-done.jsonl` | 리서치 작업 (추가만) | 항목 완료/실패 기록 |
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
 | `interject-log.jsonl` | relay | 끼어들기 판단 (확률, 결정, 규칙 비교, 대체 이유) |
 | `search-store/**` | relay, 페이지 작업 | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
-| `knowledge/**` | 리서치 루틴 | 노트, 목차, 리서치 로그, 커서 |
+| `knowledge/**` | 리서치 작업, 답변 루틴(`참조` 기록) | 노트, 목차, 리서치 로그, 커서 |
+| 리서치 작업 폴더 `runs.jsonl`, `logs/`, `payloads/` | 리서치 작업 | 실행 기록(시작·끝·종료 코드·소요 시간), 전체 출력, 받은 웨이크 payload (bak62) |
 
 ## 비밀 정보
 봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요.

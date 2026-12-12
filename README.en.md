@@ -14,7 +14,8 @@ The core idea is **separation of roles**.
 | Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, name calls, interjection decisions, whether research is needed |
 | Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers from notes + search results (with an intent check), greeting / small-talk / knowledge-list replies and their reviews, and the fallback for the answer judge |
 | Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers. Only search queries and the excerpt, question and answer for the judge leave the box |
-| Work and research | **Agent system** built on a frontier model (routines) | Tasks that need tools, PRs that modify repos, web research, writing knowledge notes |
+| Work | **Agent system** built on a frontier model (answer routine) | Tasks that need tools, PRs that modify repos, questions the local models couldn't answer |
+| Research | **Supplementary frontier model** jobs that run directly on this server (bak62) | Web research, writing and refreshing knowledge notes |
 
 ## Design goals
 
@@ -33,8 +34,8 @@ flowchart LR
   R --> G[gate.decide<br/>rules + FrogNano-4B-2609 + Gemma 4 12B IT]
   G -->|LOCAL| P[reply.py<br/>post reply to Discord]
   G -->|QUEUE| Q[(research queue)]
-  G -->|FORWARD| W[webhook]
-  W --> A[Answer routine<br/>agent system]
+  G -->|FORWARD| W[webhook<br/>to the answer routine]
+  W -.->|currently paused, usage exhausted| A[Answer routine<br/>agent system]
   A --> P
   Q --> RR[Research job<br/>supplementary frontier model]
   S[Signal-based research wake] --> RR
@@ -54,16 +55,19 @@ flowchart LR
 1. relay receives a Discord message and detects its **signals** (mention/reply, name call, technical question, …).
 2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type (+ search queries) → local-first answer by Gemma 4 12B IT (best note + Perplexity Search API results, intent check) → judge (Perplexity Decisions API).
 3. The result is one of **LOCAL** (a local model answers right away), **QUEUE** (research first, then a local model answers), **FORWARD** (pass to the agent) or **SKIP** (do nothing).
-4. A separate routine does the research and builds it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
+4. Research jobs of the supplementary frontier model on this server (signal runs and 15-minute refresh runs) do the research and build it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 
 - **Where the time goes (measured):** writing the answer with Gemma 4 12B IT takes about 35–60 s and is the main cost. FrogNano-4B-2609 calls take about 1–3 s, and the judge about 0.2–0.3 s since bak59 (the old Gemma judge took about 15 s).
 
 - **bak58 interjections use the same path:** an interjection goes note answer → local first → research queue like the other paths and is skipped quietly when nothing is answerable. A short follow-up such as "answer again" uses the preceding question and the bot's earlier answer as context.
+- **bak62 research by the supplementary frontier model:** the two hosted research routines (signal-based, 15-minute refresh) were deleted, and the same instructions now run headless with the supplementary frontier model on this server. Signal and queue wakes start the runner in the background instead of calling a webhook, and a loop script kept alive by the watchdog handles the 15-minute refresh.
+- **bak61 nudges with no content of their own:** messages such as "answer me", "still waiting?", "more detail" or "why?" use the same person's earlier request as the effective question for search queries, note selection, search and the research queue (`nudge_ctx_resolve`).
 - **bak60 1:1 DMs:** a DM from a member of the Catswords OSS server is treated like a direct mention and goes through the same pipeline (note answer -> local first -> research -> routine). Non-members are ignored silently (off with `dm_enabled`).
+- **The answer routine is currently paused because its usage ran out (since 2026-12-12 21:11 KST).** Messages that are FORWARDed are rejected by the answer routine webhook (HTTP 400) and get no reply. Local answers (LOCAL) and research-queue follow-up answers still work.
 - **bak59 the judge is the Perplexity Decisions API:** `pplx-decider-v1.3` judges note and search answers, cutting about 15 s to about 0.3 s. The Gemma 4 12B IT judge runs only when the API is unusable. The note excerpt, question and answer are sent to the external API.
 - **bak57 gateway stall watchdog:** `loop_watch.py` tells a blocked event loop from a frozen box in `relay.log`.
 - **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers (server settings and prompt cache).
-- **bak55 page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research routines use those passages.
+- **bak55 page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research jobs use those passages.
 - **bak54 local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
 
 ## Docs
@@ -76,7 +80,7 @@ flowchart LR
 
 ## Naming
 
-The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers are referred to by their real names. The hosted side is described only with generic terms such as "frontier model", "agent system" and "routine" (a scheduled or triggered automated task).
+The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers are referred to by their real names. The side that does research on this server is called the "supplementary frontier model". The hosted answer side is described only with generic terms such as "frontier model", "agent system" and "routine" (a scheduled or triggered automated task).
 
 ## Scope
 
