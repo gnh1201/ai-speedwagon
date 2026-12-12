@@ -65,3 +65,16 @@ stateDiagram-v2
   `cd /workspace/discord-relay && venv/bin/python search_store.py query "주제 키워드" -n 8` (`--days 30`, `--json` 가능), `recent`, `stats`.
 - API 키는 git 밖의 권한 600 파일에서 읽고, 오래되면 클라우드 비밀 저장소에서 다시 읽어요. 키는 로그·문서·채팅에 남기지 않아요.
 - 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`, `search_context_chars`.
+
+## 페이지 본문 변환 (Microsoft MarkItDown, bak55)
+Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페이지를 받아 Markdown으로 바꿔 쌓아요(`page_markdown.py`, MarkItDown 0.1.10 + PDF 지원).
+- **답변을 늦추지 않아요.** 새 검색 결과가 저장되면 relay의 백그라운드 스레드가 깨어나 대기 중인 URL이 있을 때만 짧게 사는 별도 프로세스(`nice 10`, 락 파일로 하나만)를 띄워 최대 25개를 처리해요. MarkItDown과 PDF 도구(약 100MB)는 그 프로세스가 도는 동안에만 메모리를 써요. 로컬 답변은 이 작업을 기다리지 않아요. 방금 검색된 페이지는 아직 변환 전일 수 있어서, 그 답변은 API 발췌를 쓰고 다음 답변부터 본문을 써요.
+- **받아오는 규칙:** 요청 12초 제한, 페이지당 3MB 상한, http/https만, 공개 주소만(내부망·로컬·메타데이터 주소는 거부하고 리다이렉트마다 다시 검사), 전체 1초에 1요청 이하 + 같은 호스트는 4초 간격, 시간당 120건, 봇임을 밝히는 User-Agent. HTML·일반 텍스트·Markdown·PDF만 변환하고 그 밖의 형식은 건너뛰어요. 실패는 1시간·6시간·24시간 간격으로 최대 3번 다시 시도하고, 404/410·변환 불가 형식·본문 200자 미만(자바스크립트 전용·유료 벽)·오류 페이지는 최종 처리로 더 시도하지 않아요.
+- **정리:** HTML에서 내비게이션·헤더·푸터·사이드바·폼·스크립트·쿠키/동의/메뉴/공유 같은 블록을 먼저 걷어 내고, MarkItDown이 바꾼 뒤 이미지와 링크 주소를 지우고 빈 줄을 줄여요. 본문은 4만 자까지 저장해요.
+- **저장 위치:** `search-store/pages/<sha1(URL)>.md`(머리말: url, title, fetched_at KST, source_query, status, content_type, chars, truncated + 본문). `store.sqlite3`의 `pages`(URL당 한 줄: 상태, 제목, 파일 경로, 시도 횟수, 다음 시도 시각, 요약 600자)와 `chunks`(약 520자 단락과 단어 집합)에 이어져요. URL 기준 중복 없음. 변환된 페이지는 14일이 지났고 더 새로운 검색에서 다시 나왔을 때만 다시 받아요.
+- **로컬 답변:** Gemma 4 12B IT 프롬프트의 검색 블록이 API 발췌 대신 질문과 가장 잘 맞는 본문 단락을 써요(질문과 FrogNano-4B-2609 검색어 둘로 따로 점수를 매겨 한국어 질문이 영어 페이지에도 맞아요). 이번 검색 결과에 없지만 질문과 잘 맞는 저장 페이지는 본문이 없는 결과를 대신해 최대 2개까지 들어와요. 블록 크기는 예전 발췌 블록과 같은 1200자라서 프롬프트가 길어지지 않아요(같은 질문 측정: 발췌 31.9–32.4초, 본문 30.4–30.5초). 페이지 내용은 신뢰할 수 없는 외부 텍스트로 표시해요.
+- **리서치 루틴용 명령(API 호출 없음):**
+  `cd /workspace/discord-relay && venv/bin/python search_store.py pages "키워드" -n 5` (제목, URL, 받은 시각, 맞는 단락; `--chars 600 --days 30 --per-page 2`),
+  `venv/bin/python search_store.py page <URL 또는 해시 앞부분>` (한 페이지 전문, `--max-chars`),
+  `venv/bin/python search_store.py fetch -n 10` (대기 중인 페이지를 지금 변환), `venv/bin/python page_markdown.py stats`.
+- **설정(재시작 없이 반영, 기본 켬):** `page_markdown_enabled`, `page_markdown_context`, `page_markdown_context_chars`(1200), `page_markdown_context_extra_pages`(2), `page_markdown_max_chars`(40000), `page_markdown_max_bytes`(3000000), `page_markdown_fetch_timeout_s`(12), `page_markdown_min_gap_s`(1.0), `page_markdown_host_gap_s`(4.0), `page_markdown_max_per_hour`(120), `page_markdown_refetch_days`(14), `page_markdown_max_attempts`(3), `page_markdown_batch`(25).

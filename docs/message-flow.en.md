@@ -118,6 +118,7 @@ Config `local_first` (default on). The routine answers directly only **requests 
 2. Each query is first looked up in the accumulated store (identical or similar query within 72 h, 6 h for fresh-information questions); only missing ones call the Perplexity Search API, one query per request. The API accepts up to five queries per request but merges their results into one list, so queries are sent separately to file results under their own query. Hourly and daily request caps apply, and a strongly matching note skips the API unless the question is about fresh information.
 3. Gemma 4 12B IT answers from the best note excerpt + this search + earlier related stored results (deduplicated by URL), through the existing intent restatement, reply rules, self-identity filters and fact-check judge.
 4. A rejected answer goes to the research queue (for questions/requests), otherwise FORWARD.
+5. (bak55) The search evidence in step 3 is, where available, the page-text passages of the stored pages (MarkItDown conversion) instead of the Search API excerpts. Pages are converted in the background and answers never wait for it ([details](knowledge-and-research.en.md#page-text-via-microsoft-markitdown-bak55)).
 
 What happens to the hard rules that used to always forward:
 
