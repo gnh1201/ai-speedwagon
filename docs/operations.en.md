@@ -49,6 +49,7 @@ All are run from the project root with `PYTHONPATH=. venv/bin/python tmp/<file>`
 | `guild_test43.py` | Multi-server rules |
 | `mention_reply_test45.py` | Mention-only replies, double-answer prevention |
 | `name_call_fallback_test46.py` | Rule decision when the name-call model fails (model mocked) |
+| `bak56_test.py` | Note name guard, boosts, previous version kept during a rewrite, judge prompt reuse, top-page prefetch, background worker pause (8 samples) |
 | `page_markdown_test55.py` | Page fetch, MarkItDown conversion (HTML, PDF) and cleaning, storage, retries and internal-address refusal, rate limits, passage search and answer block, local-answer wiring (network mocked, 8 samples) |
 | `model_mention_test51.py` | Note answer and research queue for messages that only mention AI product or model names, questions about the bot itself stay FORWARD, dropping answers that state the bot's identity |
 | `interject_note_test50.py` | Interjection note answer (LOCAL), research queue (QUEUE), identity and the switch; answering and dropping stale queue items; relay posting path |
@@ -79,6 +80,7 @@ There are two ways.
 | `mention_only_reply_target`, `research_followup_skip_answered` | Mention-only reply resolution / follow-up duplicate prevention |
 | `name_call`, `wake_brief`, `research_wake` | Name calls / brief / research wake |
 | `name_call_rule_fallback` | Rules decide when the name-call model fails (off: treated as "not a call") |
+| `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | Pages converted before answering (0 = off) / judge continues the answer conversation (false = the old separate judge prompt) |
 | `page_markdown_enabled`, `page_markdown_context` | Background conversion and accumulation of result pages / local answers use converted page passages (false to turn each off; other limits in [knowledge-and-research](knowledge-and-research.en.md#page-text-via-microsoft-markitdown-bak55)) |
 | `interject_model` | FrogNano-4B-2609 decides interjections (off: the old regex fast paths). `interject_threshold` (0.7) sets the threshold |
 | `interject_rule_fallback` | If the interjection model fails: true = the old regex rules decide, false (current setting) = skip quietly |
@@ -115,7 +117,8 @@ Features were added in `bakNN` units at the owner's request.
 | bak51 | messages that only mention AI product or model names also go note answer → research queue → answer / questions aimed at the bot itself stay FORWARD / answers that state the bot's own identity are dropped |
 | bak52 | a question or request with a link goes straight to the research queue with no note lookup → link read and note updated → local answer / questions about the bot itself, work requests and repository modification requests stay FORWARD |
 | bak53 | a question or request caught by the numbers / fresh-information / versions hard rule with no usable note goes to the research queue → answered locally after research / forms like "알고 싶어·궁금" now count as requests / a strong note still gives the local note answer |
-| bak55 | **Recent:** pages behind Search API results are fetched and converted to Markdown with MarkItDown and accumulated (background); local answers and the research-routine commands (search_store.py pages / page) use the page passages |
+| bak55 | pages behind Search API results are fetched and converted to Markdown with MarkItDown and accumulated (background); local answers and the research-routine commands (search_store.py pages / page) use the page passages |
+| bak56 | **Recent:** top 3 result pages converted before answering / notes that lack the question's distinctive name are not picked / judge reuses the prompt cache, Gemma 4 12B IT -tb 8, FrogNano-4B-2609 cache 640 MB for faster answers |
 
 ### Recent changes (bak45–bak53)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.

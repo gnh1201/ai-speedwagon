@@ -49,6 +49,7 @@ tail -f relay.log
 | `guild_test43.py` | 다중 서버 규칙 |
 | `mention_reply_test45.py` | 멘션만 있는 답장, 이중 답변 방지 |
 | `name_call_fallback_test46.py` | 이름 호출 모델 실패 시 규칙 판단 (모델 모의) |
+| `bak56_test.py` | 노트 이름 가드·가산점·재작성 중 이전 내용 유지, 검수 프롬프트 재사용, 상위 페이지 먼저 처리, 답변 중 백그라운드 작업 멈춤 (8개) |
 | `page_markdown_test55.py` | 페이지 받기·MarkItDown 변환(HTML·PDF)·정리, 저장·재시도·내부망 거부, 속도 제한, 단락 검색과 답변 블록, 로컬 답변 연결 (네트워크 모의, 8개) |
 | `model_mention_test51.py` | AI 제품·모델 이름만 언급한 글의 노트 답변·리서치 대기열, 봇 자신을 향한 질문은 FORWARD, 자기 정체를 말하는 답 버리기 |
 | `interject_note_test50.py` | 끼어들기의 노트 답변(LOCAL)·리서치 대기열(QUEUE)·정체성·스위치, 대기열 항목 답변과 오래된 항목 버리기, relay 게시 경로 |
@@ -79,6 +80,7 @@ tail -f relay.log
 | `mention_only_reply_target`, `research_followup_skip_answered` | 멘션만 있는 답장 해석 / 후속 답변 중복 방지 |
 | `name_call`, `wake_brief`, `research_wake` | 이름 호출 / 브리프 / 리서치 웨이크 |
 | `name_call_rule_fallback` | 이름 호출 모델이 실패하면 규칙으로 판단 (끄면 "부르지 않음"으로 처리) |
+| `page_markdown_prefetch_top_n`, `judge_reuse_prefix` | 답변 전 상위 페이지 변환 개수(0이면 끔) / 검수가 답변 대화를 이어받기(false면 예전 별도 검수 프롬프트) |
 | `page_markdown_enabled`, `page_markdown_context` | 검색 결과 페이지의 백그라운드 변환·축적 / 로컬 답변이 변환 본문 단락을 쓰기 (각각 끄려면 false, 나머지 한도는 [knowledge-and-research](knowledge-and-research.md#페이지-본문-변환-microsoft-markitdown-bak55)) |
 | `interject_model` | 끼어들기를 FrogNano-4B-2609가 판단 (끄면 예전 정규식 빠른 경로). `interject_threshold`(0.7)로 기준값 조절 |
 | `interject_rule_fallback` | 끼어들기 모델이 실패했을 때 true면 예전 정규식 규칙이 판단, false(지금 설정)면 조용히 건너뜀 |
@@ -115,7 +117,8 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak51 | AI 제품·모델 이름만 언급한 글도 노트 답변 → 리서치 대기열 → 답 순서로 처리 / 봇 자신을 향한 질문은 그대로 FORWARD / 자기 정체를 말하는 답은 버림 |
 | bak52 | 링크가 있는 질문·요청은 노트 검색 없이 바로 리서치 대기열 → 링크 읽고 노트 반영 → 로컬 답변 / 봇 자신·작업·레포 수정 요청은 그대로 FORWARD |
 | bak53 | 숫자·최신 정보·버전 하드 규칙에 걸린 질문·요청은 쓸 만한 노트가 없으면 리서치 대기열 → 조사 후 로컬 답변 / "알고 싶어·궁금" 같은 표현도 요청으로 인정 / 강한 노트가 있으면 그대로 로컬 노트 답변 |
-| bak55 | **최근:** Search API 결과 페이지를 받아 MarkItDown으로 Markdown 변환·축적(백그라운드), 로컬 답변과 리서치 루틴 명령(search_store.py pages / page)이 본문 단락 사용 |
+| bak55 | Search API 결과 페이지를 받아 MarkItDown으로 Markdown 변환·축적(백그라운드), 로컬 답변과 리서치 루틴 명령(search_store.py pages / page)이 본문 단락 사용 |
+| bak56 | **최근:** 상위 3개 검색 결과 페이지를 답변 전에 변환 / 질문의 고유 이름이 없는 노트는 고르지 않음 / 검수 프롬프트 캐시 재사용·Gemma 4 12B IT -tb 8·FrogNano-4B-2609 캐시 640MB로 답변 시간 단축 |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.

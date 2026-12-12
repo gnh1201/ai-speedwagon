@@ -53,6 +53,7 @@ flowchart LR
 3. The result is one of **LOCAL** (a local model answers right away), **QUEUE** (research first, then a local model answers), **FORWARD** (pass to the agent) or **SKIP** (do nothing).
 4. A separate routine does the research and builds it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 
+- **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers through judge prompt-cache reuse and server settings.
 - **bak55 page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research routines use those passages.
 - **bak54 local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
 
