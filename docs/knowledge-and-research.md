@@ -56,9 +56,10 @@ stateDiagram-v2
 8. **끼어들기 항목(bak50).** 봇을 부르지 않은 메시지에 끼어들기로 정해진 질문·기술 이야기도 같은 대기열에 들어와요(`kind`가 `interject`). 조사 후 답은 원 메시지에 대한 답장으로 올라가요. 만든 지 `interject_queue_max_age_s`(기본 1800초)를 넘긴 끼어들기 항목은 대화가 이미 지나갔다고 보고 조사 요청·답·넘기기 없이 `dropped`로 끝내요. 에이전트 시스템으로 넘길 때는 직접 호출이 아니라 끼어들기로 표시해요.
 9. **링크 항목(bak52).** 링크가 있는 질문·요청은 노트 검색 없이 곧바로 대기열에 들어와요([링크 먼저 리서치](message-flow.md#링크-먼저-리서치-bak52)). 항목에 `link_research: true`와 `urls`가 붙고, 웨이크에도 링크 목록과 "링크된 페이지를 먼저 읽고 관련 노트를 만들거나 보강하라"는 안내가 실려요. 같은 글이어도 링크가 다르면 중복으로 묶지 않아요. 후속 답변은 다른 항목과 같아요(링크를 뺀 질문으로 그 노트에서 Gemma 4 12B IT가 답하고, 실패하면 FORWARD). 대기열 타임아웃(`research_queue_timeout_h`, 2시간)은 그대로예요.
 10. **숫자·최신 정보 질문(bak53).** 하드 규칙 "숫자"나 "최신 정보·숫자·버전"에 걸린 질문·요청이 쓸 만한 노트가 없으면 대기열에 들어와요([숫자·최신 정보 질문도 먼저 리서치](message-flow.md#숫자최신-정보-질문도-먼저-리서치-bak53)). "~알고 싶어", "궁금" 같은 바람 표현도 질문·요청으로 봐요. 이후 처리는 다른 항목과 같아요.
+11. **확인 답글(bak67).** 질문을 대기열에 넣을 때(`research_queue_post_ack` true) relay가 원래 질문에 답장으로 짧은 확인 답글을 먼저 달아요. 문구는 `research_queue_ack_texts`의 14개 중에서 무작위로 골라요. 예: "잠깐만요, 찾아보고 이어서 답할게요.", "냐옹, 제가 찾아보고 이어서 답할게요 😺", "한번 살펴보고 올게요. 확인되는 대로 답할게요.". 직접 호출·이름 호출·봇과의 후속 대화·링크 먼저 리서치·숫자/최신 정보 규칙·끼어들기 등 대기열에 넣는 모든 경로에 똑같이 적용돼요. 끼어들기는 봇을 부르지 않은 메시지지만, 대기열에 들어가면 확인 답글이 달려요. 이미 열린 대기열 항목과 같은 질문(중복, `dup_of`)이나 이미 대기열에 있는 메시지에는 확인 답글을 달지 않아요. 리서치가 끝나면 후속 답변은 확인 답글을 고치지 않고 원래 질문에 새 답장으로 올라가요. 확인 답글은 답이 아니어서, "이미 답함" 검사와 중복 게시 방지는 확인 답글을 답으로 세지 않아요. 이때 14개 문구와 예전 한 줄 문구(`research_queue_ack_text`)를 모두 확인 답글로 알아봐요. 확인 답글을 끄려면 `research_queue_post_ack`를 false로 바꾸면 돼요(재시작 필요 없음).
 
 ## 설정 (비밀 아님)
-`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`, `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`, `fact_rule_research_first`.
+`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`(bak67부터 true), `research_queue_ack_texts`(bak67, 확인 답글 문구 목록), `research_queue_ack_text`(예전 한 줄 문구, 인식용으로 유지), `research_scheduled_interval_s`(bak67, 정기 리서치 간격 초, 2700), `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`, `fact_rule_research_first`.
 
 ## 신호 기반 리서치 웨이크 (`research_gate.py`)
 대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 작업을 실행해요(웨이크 간 최소 5분). bak62부터는 웹훅 대신 보조 프론티어 모델 작업을 백그라운드로 띄우고, 한 번에 하나만 돌며 실행 중에 온 웨이크는 합쳐서 끝난 뒤 한 번 더 실행해요. 이 버퍼는 답변 게이트와 독립이에요.
@@ -85,7 +86,7 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
 
 ## 보조 프론티어 모델 풀 (bak63, bak65)
 - **세 개의 보조 프론티어 모델:** 이 서버에서 헤드리스로 도는 보조 프론티어 모델이 세 개예요(bak63에서 두 개, bak65에서 세 번째를 더했어요). `frontier/pool.py`가 그때그때 여유가 있는 쪽을 골라 일을 맡겨요.
-- **맡는 일:** 리서치(신호·대기열 웨이크, 15분 갱신)와 FORWARD 작업(도구가 필요한 작업, 레포 수정 PR, 로컬로 답하지 못한 질문, 리서치 대기열의 후속 전달)이에요.
+- **맡는 일:** 리서치(신호·대기열 웨이크, 45분 갱신)와 FORWARD 작업(도구가 필요한 작업, 레포 수정 PR, 로컬로 답하지 못한 질문, 리서치 대기열의 후속 전달)이에요.
 - **사용량 측정:** 세 모델 모두 요금제 사용률(%)과 초기화 시각을 읽을 수 있어요. 첫째는 실행 출력의 사용량 이벤트(5시간 창, 7일 창)에서, 둘째는 세션 기록의 사용량 정보(기본 창, 보조 창)에서, 셋째는 사용량 조회 명령의 주간 한도 남은 비율(사용률로 바꿔 저장)에서 읽어 `frontier/usage.json`에 저장해요. 고르기 직전에 가장 최근 기록으로 다시 갱신하고(셋째는 1분에 한 번, 모델 호출 없는 조회), 초기화 시각이 지난 창은 0%로 봐요. 셋째의 사용량을 한 번도 읽지 못했다면 여유를 모르는 것으로 취급해요.
 - **선택 규칙:** 쿨다운 중이거나 어느 창이든 사용률이 85% 이상이면 제외 → 남은 모델 중 여유가 큰 쪽 → 차이가 10%p 이내면 최근에 덜 쓴 쪽, 그다음 설정의 선호 순서예요. 여유를 모르는 모델은 여유를 아는 모델보다 뒤에 두고, 아는 모델이 하나도 없을 때만 써요.
 - **한도·인증·실행 불가 오류(한도 초과, 로그아웃, 실행 파일 없음):** 그 모델은 초기화 시각까지(모르면 30분) 쿨다운에 들어가고, 아직 아무것도 게시하지 않았다면 바로 다른 모델로 다시 시도해요.

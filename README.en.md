@@ -43,7 +43,7 @@ flowchart LR
   A --> P
   Q --> RR[Research job<br/>supplementary frontier model pool]
   S[Signal-based research wake] --> RR
-  H[15-minute research refresh job] --> RR
+  H[45-minute research refresh job] --> RR
   RR --> K[(knowledge/ notes)]
   K --> G
   RR -->|research-done| R
@@ -59,12 +59,13 @@ flowchart LR
 1. relay receives a Discord message and detects its **signals** (mention/reply, name call, technical question, …).
 2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type (+ search queries) → local-first answer by Gemma 4 12B IT (best note + Perplexity Search API results, intent check) → judge (Perplexity Decisions API).
 3. The result is one of **LOCAL** (a local model answers right away), **QUEUE** (research first, then a local model answers), **FORWARD** (pass to the agent) or **SKIP** (do nothing).
-4. Research jobs of the supplementary frontier model on this server (signal runs and 15-minute refresh runs) do the research and build it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
+4. Research jobs of the supplementary frontier model on this server (signal runs and 45-minute refresh runs) do the research and build it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 
 - **Where the time goes (measured):** writing the answer with Gemma 4 12B IT takes about 35–60 s and is the main cost. FrogNano-4B-2609 calls take about 1–3 s, and the judge about 0.2–0.3 s since bak59 (the old Gemma judge took about 15 s).
 
 - **bak58 interjections use the same path:** an interjection goes note answer → local first → research queue like the other paths and is skipped quietly when nothing is answerable. A short follow-up such as "answer again" uses the preceding question and the bot's earlier answer as context.
-- **bak62 research by the supplementary frontier model:** the two hosted research routines (signal-based, 15-minute refresh) were deleted, and the same instructions now run headless with the supplementary frontier model on this server. Signal and queue wakes start the runner in the background instead of calling a webhook, and a loop script kept alive by the watchdog handles the 15-minute refresh.
+- **bak62 research by the supplementary frontier model:** the two hosted research routines (signal-based, 15-minute refresh) were deleted, and the same instructions now run headless with the supplementary frontier model on this server. Signal and queue wakes start the runner in the background instead of calling a webhook, and a loop script kept alive by the watchdog handles the 45-minute refresh.
+- **bak67 scheduled research every 45 minutes, queue acknowledgement:** the scheduled research refresh runs every 45 minutes (`research_scheduled_interval_s`, default 2700 s). When a question is put in the research queue, a short acknowledgement is posted as a reply to the original question, picked at random from 14 variants. Examples: "잠깐만요, 찾아보고 이어서 답할게요." ("One moment, I'll look it up and answer after that."), "냐옹, 제가 찾아보고 이어서 답할게요 😺" ("Meow, I'll look it up and answer after that."), "한번 살펴보고 올게요. 확인되는 대로 답할게요." ("I'll go take a look and answer once I've checked."). Duplicates get none.
 - **bak61 nudges with no content of their own:** messages such as "answer me", "still waiting?", "more detail" or "why?" use the same person's earlier request as the effective question for search queries, note selection, search and the research queue (`nudge_ctx_resolve`).
 - **bak60 1:1 DMs:** a DM from a member of the Catswords OSS server is treated like a direct mention and goes through the same pipeline (note answer -> local first -> research -> routine). Non-members are ignored silently (off with `dm_enabled`).
 - **bak63 supplementary frontier model pool:** there are now two supplementary frontier models, and research and FORWARD work (tasks that need tools, repo-change PRs, questions the local models could not answer) go to whichever has usage headroom. If neither has headroom or a run fails before posting, the wake goes to the answer routine as before (from 2026-12-12 21:11 KST the answer routine rejected requests for a while because its usage ran out). See the bak63 section in [docs/architecture.en.md](docs/architecture.en.md).
