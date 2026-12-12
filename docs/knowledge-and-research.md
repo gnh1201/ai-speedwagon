@@ -68,7 +68,7 @@ stateDiagram-v2
 - Perplexity Search API 결과는 모두 `/workspace/discord-relay/search-store/`에 쌓여요. `store.sqlite3`(검색어, 결과는 URL 기준 하나로 합침, 검색어-결과 연결)와 `searches.jsonl`(API 검색어 한 줄씩: 시간, 검색어, 메시지 해시, URL, 제목)이에요. 원래 메시지 식별자는 저장하지 않고 단방향 해시만 남겨요.
 - 로컬 답변은 이번 검색 결과와 함께 예전에 쌓인 관련 결과도 근거로 써요.
 - 리서치 작업은 저장된 검색 결과의 원문 발췌(`search_store.py query`, `recent`, `searches.jsonl`)는 쓰지 않고 자체 검색으로 조사해요(소유자 요청 2026-12-12 14:50). 아래처럼 Markdown으로 변환된 페이지 본문은 자체 검색과 함께 읽기 전용으로 쓸 수 있어요(2026-12-12 15:40).
-- **리서치는 검색을 새로 해요.** 신호·대기열·정기 실행 모두 보조 프론티어 모델이 자체 검색 도구로 실행마다 웹 검색을 새로 해요. 실행 환경에서 Perplexity 키를 빼서 relay의 Search API는 호출하지 않아요. 변환된 페이지 조회(`search_store.py pages`·`page`)는 API 호출 없는 읽기 전용 참고이고, 시간에 민감한 내용은 직접 검색해서 다시 확인해요.
+- **리서치는 검색을 새로 해요.** 신호·대기열·정기 실행 모두 보조 프론티어 모델이 자체 검색 도구로 실행마다 웹 검색을 새로 해요. 실행 환경에서 Perplexity 키를 빼서 relay의 Search API는 호출하지 않아요. 변환된 페이지 조회(`search_store.py pages`·`page`)는 API 호출 없는 읽기 전용 참고이고, 시간에 민감한 내용은 직접 검색해서 다시 확인해요. 리서치 실행(신호·대기열·정기)은 보조 프론티어 모델의 검색 옵션을 모두 켜고 돌아요(bak71). 첫째 모델은 웹 검색·웹 페이지 가져오기·셸 도구가 이미 허용돼 있고 따로 켤 검색 설정이 없어요. 둘째 모델은 실시간 검색에 더해 검색 컨텍스트 크기를 가장 큰 값(high)으로 올려요. 셋째 모델은 웹 검색과 URL 읽기가 항상 켜진 기본 도구라 끌 수 있는 스위치가 없어요. 실행 때마다 붙이는 인자만 쓰고 전역 설정은 건드리지 않으며, 답변(FORWARD) 실행은 그대로예요. 끄려면 `pool_research_search_all`을 false로 해요.
 - API 키는 git 밖의 권한 600 파일에서 읽고, 오래되면 클라우드 비밀 저장소에서 다시 읽어요. 키는 로그·문서·채팅에 남기지 않아요.
 - 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`(4), `search_context_chars`(1200), `search_skip_on_strong_note`, `local_first_note_chars`(900), `local_first_rate_per_hour`(30).
 

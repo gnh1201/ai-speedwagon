@@ -81,6 +81,7 @@ tail -f relay.log
 | `code_req_test66.py` | 코드 요청 탐지(8개), 프론티어 사용 가능 여부 3가지, 라우팅, 대체 큐(모두 모의, 모델·디스코드·웹훅 호출 없음) |
 | `code_req_test69.py` | 짧은 언어 + 코드 요청 규칙과 오탐, 후속 상속 ⓐ·ⓑ와 상속하지 않는 경우, 게이트 라우팅과 롤백 설정, 기록 크기 제한(8개, 모두 모의, 모델·디스코드·웹훅 호출 없음) |
 | `image_pool_test70.py` | 이미지 FORWARD: 내려받은 이미지 경로 추출, 프롬프트의 경로 목록, 이미지를 볼 수 있는 모델만 선택, 첨부 인자, 볼 수 있는 모델이 없을 때 루틴 대체, 롤백 설정, 다운로드 실패 시 예전 동작(8개, 모의 실행, 모델·디스코드·웹훅 호출 없음) |
+| `research_search_test71.py` | 리서치 검색 옵션: 둘째 모델 명령의 검색 인자와 위치, 답변 실행은 인자 없음, 끄면 답변과 동일, 첫째·셋째 모델은 변경 없음, 실행 함수 끝까지 전달(8개, 모의 실행, 모델·디스코드·웹훅 호출 없음) |
 | `pool_test63.py`, `pool_test65.py` | 보조 프론티어 모델 풀의 선택·쿨다운·대체 경로(각 8개), 세 번째 모델의 출력·사용량 해석(가짜 실행 파일, 모델 호출 없음) |
 | `ack_sched_test67.py` | 대기열 확인 답글 문구 선택·인식, 중복 항목은 확인 답글 없음, 정기 리서치 간격 읽기(모두 모의, 모델·디스코드 호출 없음) |
 
@@ -124,6 +125,7 @@ tail -f relay.log
 | `code_request_frontier`, `code_request_local_fallback`, `code_request_fallback_max_age_s`, `routine_down_s` | 코드 요청을 프론티어 쪽으로 바로 보내기(false면 예전처럼 로컬 우선) / 전달 뒤 실패 시 로컬 대체 실행 / 대체 큐 항목 유효 시간(1800초) / 루틴 전달 실패 뒤 사용 불가로 보는 시간(300초) |
 | `code_request_inherit`, `code_request_inherit_window_s` | 봇 답변에 이어진 후속을 코드 요청으로 이어받기(false면 끔) / 봇 답변과 후속 사이 허용 시간(900초) |
 | `pool_image_forward`, `pool_image_engines` | 이미지 메시지를 이미지를 볼 수 있는 보조 프론티어 모델에게 보내기(false면 예전 동작) / 이미지를 볼 수 있는 모델 목록(비우면 이미지는 루틴으로) |
+| `pool_research_search_all` | 리서치 실행에서 보조 프론티어 모델의 검색 옵션을 모두 켜기(false면 예전 동작, bak71) |
 | `forward_backend`, `pool_engines`, `pool_*` | FORWARD를 풀 대신 곧바로 루틴 웹훅으로(`routine`) / 풀에서 모델 하나 빼기 / 선택·대기·시간 제한 값(아래 보조 프론티어 모델 풀 절) |
 | `research_queue_post_ack`, `research_queue_ack_interject`, `research_queue_ack_texts`, `research_scheduled_interval_s` | 대기열 확인 답글 켜기·끄기 / 끼어들기에도 확인 답글(기본 false) / 확인 답글 문구 14개 목록 / 정기 리서치 간격(초, 2700, 매 회 다시 읽음) |
 
@@ -172,6 +174,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak68 | 끼어들기는 리서치 대기열에 들어가도 확인 답글을 달지 않음(`research_queue_ack_interject` false) / 정기 리서치 지침 문구를 45분으로 맞춤. 롤백: `research_queue_ack_interject`를 true로 |
 | bak69 | 코드 요청 라우팅 보강: 짧은 "언어 + … + 코드/예제" 요청도 코드 요청으로 인식(오탐 방지: 명사로 끝나고 40자 이하일 때만) / 봇 답변에 이어진 후속은 부모 메시지가 코드 요청이었거나 봇 답변이 프론티어 쪽에서 나왔으면 코드 요청으로 이어받아 프론티어로 보냄(출처 기록 `reply-origin.json`, 최대 300건, 이유는 gate-log에 "inherited from parent ...") / `tmp/code_req_test69.py`. 롤백: `code_request_inherit`를 false로(짧은 요청 규칙은 `code_request.py.bak69` 복원) |
 | bak70 | 이미지 메시지는 보조 프론티어 모델이 이미지를 직접 보고 판단(프롬프트에 경로 목록과 열어 보라는 지시, 모델별 전달 방식, `pool_image_engines`에 있는 모델만 선택, 하나도 못 쓰면 루틴, dispatch-log에 `images`) / 세 모델 모두 시험 그림 판독 통과 / `tmp/image_pool_test70.py`. 롤백: `pool_image_forward`를 false로(또는 `frontier/pool.py.bak70` 복원) |
+| bak71 | 리서치 실행(`research-*`)에서 보조 프론티어 모델의 검색 옵션을 모두 켬: 둘째 모델에 실시간 검색을 명시하고 검색 컨텍스트 크기를 high로(실행 인자), 첫째·셋째 모델은 검색 도구가 이미 모두 켜져 있어 변경 없음 / 답변 실행은 그대로 / `tmp/research_search_test71.py`. 롤백: `pool_research_search_all`을 false로(또는 `frontier/pool.py.bak71` 복원, relay 재시작 불필요) |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -220,7 +223,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 - **시간 제한:** 레포 요청 15분, 그 밖의 FORWARD 8분이에요. 리서치는 신호 15분, 정기 10분 그대로예요.
 - **권한:** 사람이 승인을 눌러야 하는 단계 없이 돌아요. 첫째는 허용 도구 목록과 묻지 않는 모드, 둘째는 승인 없음과 샌드박스 없는 전체 접근(bak64)과 실시간 웹 검색, 셋째는 모든 도구 요청을 묻지 않고 자동 승인하는 모드(작업 폴더 신뢰 확인도 건너뜀)로 돌아요. 그래서 셋 다 셸, 네트워크, 홈 폴더의 설정·캐시 쓰기가 가능해요(실제 점검: 로그인 확인, 설정 폴더 쓰기, 캐시 폴더 만들기, 저장소 원격 조회). 실행 환경에서는 웹훅 시크릿과 Perplexity 키를 빼요.
 - **기록:** `frontier/dispatch-log.jsonl`(고른 모델, 이유, 건너뛴 모델과 이유, 대체 경로 이유), 게이트 로그의 `forward_via`(`pool` 또는 `routine`), 전체 출력은 `frontier/logs/`(600 권한)에 남아요.
-- **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(모델 목록, 지금은 세 개), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120, `pool_image_forward` true, `pool_image_engines`(이미지를 볼 수 있는 모델, 지금은 세 개 모두, bak70).
+- **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(모델 목록, 지금은 세 개), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120, `pool_image_forward` true, `pool_image_engines`(이미지를 볼 수 있는 모델, 지금은 세 개 모두, bak70). `pool_research_search_all` true(리서치 검색 옵션 모두 켜기, bak71).
 - **이미지(bak70):** 이미지가 붙은 FORWARD는 `pool_image_engines`에 있는 모델 중에서만 고르고, 내려받은 이미지 경로를 프롬프트에 적어 직접 보게 해요. 볼 수 있는 모델을 하나도 못 쓰면 루틴으로 넘겨요. 자세한 내용은 [message-flow](message-flow.md)의 "이미지 메시지(bak70)".
 - **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음), `python3 tmp/pool_test65.py`(8개, 세 모델 선택과 셋째 모델의 출력·사용량 해석, 가짜 실행 파일 사용, 모델 호출 없음).
 - **코드 요청(bak66):** 코드를 요구하는 직접 호출은 로컬 답변 없이 풀로 FORWARD돼요. 풀이 못 맡으면 루틴, 둘 다 실패하면 `frontier/local-fallback-queue.jsonl` → relay의 `local_fallback_loop`가 로컬 경로를 한 번 실행해요. 루틴 전달 결과는 `frontier/routine-state.json`(상태 코드와 시각만)에, 대체 큐 이벤트는 `dispatch-log.jsonl`(`local-fallback-enqueued`)과 `relay.log`(`local fallback`)에 남아요. 자세한 내용은 [message-flow](message-flow.md).
