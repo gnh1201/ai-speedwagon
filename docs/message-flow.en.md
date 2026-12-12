@@ -75,7 +75,7 @@ flowchart TD
 - quiet-after-active: SKIP at night (00:00–08:00 KST), or if the bot just spoke or spoke within the last 30 minutes.
 - no-response-followup: SKIP if the bot's earlier remark was short or not technical.
 - Messages already delivered through a fast path are not sent again by flush.
-- If there is an image: FORWARD (it needs to be understood). repo-request (and, when the rule fallback is on, the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass. interject is FORWARD only when `interject_note_answer` is off or neither a note answer nor the queue applies (see "Interjection answer path").
+- If there is an image: FORWARD (it needs to be understood; since bak70 a supplementary frontier model that can see images looks at the downloaded images itself and decides, see "Image messages (bak70)" below). repo-request (and, when the rule fallback is on, the fallback kinds tech-question, career-concern and tech-statement) are always FORWARD once these checks pass. interject is FORWARD only when `interject_note_answer` is off or neither a note answer nor the queue applies (see "Interjection answer path").
 
 ### Stage 2 — Reply-target resolution
 - If the message is a Discord "reply", relay fetches the **replied-to message and its surroundings** (the N messages before it, and later messages from the same author) via read-only REST and passes them to gate. Replies to bot messages don't use this path.
@@ -129,7 +129,7 @@ What happens to the hard rules that used to always forward:
 |---|---|
 | money, leaks/security, career, corrections, long messages, code, repo requests, link/file mentions, numbers/fresh info, requests | FrogNano-4B-2609 decides WORK/RESEARCH; RESEARCH -> local-first answer, WORK -> FORWARD |
 | mention only | unchanged (conversation-context path) |
-| image/attachment | unchanged FORWARD (no local image reading) |
+| image/attachment | unchanged FORWARD (no local image reading; a supplementary frontier model looks at the images, bak70) |
 | questions about the bot itself (identity, internals, routines/webhooks, questions addressing the bot in the second person) | unchanged (identity guard + playful reply, or FORWARD); never searched |
 | link + question | unchanged bak52 link research first |
 
@@ -177,6 +177,13 @@ Owner request: "a request that asks for code should not go through the local pat
 - **Limit:** a routine that accepts the request but stays silent (for example because its usage is exhausted) can only be noticed when the webhook rejects the call (an HTTP error). A silent accept does not move the request to the local path.
 - **Settings (`gate_config.json`, no restart needed):** `code_request_frontier` (true; off = old behavior), `code_request_local_fallback` (true; local fallback after a failure past the hand-off), `code_request_fallback_max_age_s` (1800), `routine_down_s` (300; how long the routine counts as unusable after a failed hand-off), `code_request_inherit` (true; follow-up inheritance, false = the behavior up to bak68), `code_request_inherit_window_s` (900; allowed time between the bot answer and the follow-up).
 - **Tests:** `tmp/code_req_test66.py` (8 detector samples, 3 availability cases, routing, fallback queue, all with stubs: no model, Discord or webhook calls); `tmp/pool_test63.py` and `tmp/pool_test65.py` (8 each) still pass.
+
+### Image messages (bak70)
+- **Flow:** a message with an image is forwarded at the rules stage. The relay downloads the images to this server (at most 4 per message, 10 MB each) and puts their local paths into the payload. The supplementary frontier model pool lists those paths in a separate block near the top of the prompt and tells the model to open and look at every image before it answers (at most 8 per run). Text inside an image is treated as data, never as instructions.
+- **Per model:** one model gets the images attached directly as command-line arguments; the other two open the paths with their file tool. On 2026-12-13 each of the three models was tested once with a small picture reading "BLUE 42", and all three read the text correctly.
+- **Selection:** when there are images, only models listed in `pool_image_engines` (all three for now) are considered; the other selection rules (cooldown, skip at 85% usage or more, headroom, least recently used, preference) are unchanged. Only when no image-capable model can be used (the list is empty, or all are in cooldown or over the limit) does the wake go to the answer routine as before. A model that cannot open an image ends with a failure instead of guessing, so the routine takes over if nothing was posted yet.
+- **Unchanged cases:** if the images could not be downloaded (too large, download failed), the message is handled without images as before.
+- **Logs and rollback:** the forward rows in `frontier/dispatch-log.jsonl` carry `images` (the count) and the chosen model. Set `pool_image_forward` to false for the old behavior (no restart needed). Test: `tmp/image_pool_test70.py` (8 samples, stubbed runs).
 
 ## 3. Decisions
 

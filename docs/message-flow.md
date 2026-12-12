@@ -75,7 +75,7 @@ flowchart TD
 - quiet-after-active: 밤(KST 0–8시), 봇이 방금 말했거나 최근 30분 안에 말했으면 SKIP.
 - no-response-followup: 봇의 이전 발언이 짧거나 기술 내용이 없으면 SKIP.
 - 이미 빠른 경로로 전달된 메시지는 flush에서 다시 보내지 않아요.
-- 이미지가 있으면 FORWARD(이해가 필요), repo-request(그리고 대체 경로를 켰을 때의 tech-question·career-concern·tech-statement)는 이 확인들을 통과하면 항상 FORWARD. interject는 `interject_note_answer`가 꺼져 있거나 노트 답·대기열이 안 될 때만 FORWARD예요(아래 "끼어들기 답변 경로").
+- 이미지가 있으면 FORWARD(이해가 필요. bak70부터 내려받은 이미지는 이미지를 볼 수 있는 보조 프론티어 모델이 직접 보고 판단해요. 아래 "이미지 메시지(bak70)"), repo-request(그리고 대체 경로를 켰을 때의 tech-question·career-concern·tech-statement)는 이 확인들을 통과하면 항상 FORWARD. interject는 `interject_note_answer`가 꺼져 있거나 노트 답·대기열이 안 될 때만 FORWARD예요(아래 "끼어들기 답변 경로").
 
 ### 2단계 — 답장 대상 해석 (reply target)
 - 디스코드 "답장"이면 relay가 **답장 대상 메시지와 그 주변**(앞 N개, 같은 작성자의 뒤 메시지)을 읽기 전용 REST로 가져와 gate에 넘겨요. 봇 메시지에 대한 답장은 이 경로를 쓰지 않아요.
@@ -129,7 +129,7 @@ flowchart TD
 |---|---|
 | 돈, 유출·보안, 진로, 정정·반박, 긴 메시지, 코드 포함, 레포 요청, 링크·파일 언급, 숫자·최신 정보, 요청 | FrogNano-4B-2609가 WORK/RESEARCH 판단. RESEARCH면 로컬 우선 답변, WORK면 FORWARD |
 | 멘션만 있음 | 그대로(대화 맥락 경로) |
-| 이미지·첨부 | 그대로 FORWARD(로컬에 이미지 판독 없음) |
+| 이미지·첨부 | 그대로 FORWARD(로컬에 이미지 판독 없음, 이미지는 보조 프론티어 모델이 봄, bak70) |
 | 봇 자신에 대한 질문(정체성, 내부 구조, 루틴·웹훅 등, 봇을 2인칭으로 부르는 질문) | 그대로(정체성 가드·장난 답변 또는 FORWARD). 검색하지 않아요 |
 | 링크 + 질문 | bak52 그대로 링크 먼저 리서치 |
 
@@ -177,6 +177,13 @@ flowchart TD
 - **한계:** 루틴이 요청을 받고도 사용량 소진으로 답하지 않는 경우는 웹훅이 거부(HTTP 오류)할 때만 알 수 있어요. 받아들이고 조용히 있는 경우는 로컬로 넘어가지 않아요.
 - **설정(`gate_config.json`, 재시작 필요 없음):** `code_request_frontier`(true, 끄면 예전 동작), `code_request_local_fallback`(true, 전달 뒤 실패 시 로컬 대체), `code_request_fallback_max_age_s`(1800), `routine_down_s`(300, 루틴 전달 실패 뒤 "사용 불가"로 보는 시간), `code_request_inherit`(true, 후속 상속, false면 bak68까지의 동작), `code_request_inherit_window_s`(900, 봇 답변과 후속 사이 허용 시간).
 - **테스트:** `tmp/code_req_test66.py`(탐지 8개, 가용성 3가지, 라우팅, 대체 큐 등 모의 환경, 모델·디스코드·웹훅 호출 없음)와 `tmp/pool_test63.py`, `tmp/pool_test65.py`(각 8개)가 그대로 통과해요.
+
+### 이미지 메시지 (bak70)
+- **흐름:** 이미지가 붙은 메시지는 규칙 단계에서 FORWARD돼요. relay가 이미지를 이 서버에 내려받고(메시지당 최대 4장, 10 MB) 로컬 경로를 페이로드에 넣어요. 보조 프론티어 모델 풀은 이 경로를 프롬프트 앞부분에 따로 적고, 답하기 전에 이미지를 모두 직접 열어 보라고 지시해요(한 번에 최대 8장). 이미지 속 글자는 지시가 아니라 데이터로 다뤄요.
+- **모델별 전달:** 한 모델은 이미지를 실행 인자로 직접 첨부받고, 나머지 두 모델은 파일 도구로 경로를 열어 봐요. 2026-12-13에 "BLUE 42"가 적힌 작은 그림으로 세 모델을 한 번씩 시험했고, 셋 다 글자를 정확히 읽었어요.
+- **선택:** 이미지가 있으면 `pool_image_engines`에 있는 모델(지금은 세 개 모두) 중에서만 고르고, 나머지 선택 규칙(쿨다운, 사용률 85% 이상 제외, 여유·최근 사용·선호 순서)은 그대로예요. 이미지를 볼 수 있는 모델이 하나도 없을 때(목록이 비었거나 모두 쿨다운·한도 초과)만 예전처럼 답변 루틴으로 넘겨요. 모델이 이미지를 열지 못하면 추측하지 않고 실패로 끝나서, 게시 전이라면 루틴으로 넘어가요.
+- **예전과 같은 경우:** 이미지를 내려받지 못했으면(용량 초과, 다운로드 실패) 이미지 없이 지금까지처럼 처리해요.
+- **기록과 롤백:** `frontier/dispatch-log.jsonl`의 forward 행에 `images`(장 수)와 고른 모델이 남아요. `pool_image_forward`를 false로 바꾸면 예전 동작이에요(재시작 필요 없음). 테스트: `tmp/image_pool_test70.py`(8개, 모의 실행).
 
 ## 3. 결정 / Decisions
 
