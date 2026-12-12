@@ -14,8 +14,8 @@ The core idea is **separation of roles**.
 | Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, name calls, interjection decisions, whether research is needed |
 | Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers from notes + search results (with an intent check), greeting / small-talk / knowledge-list replies and their reviews, and the fallback for the answer judge |
 | Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers. Only search queries and the excerpt, question and answer for the judge leave the box |
-| Work | Whichever of the two **supplementary frontier models** on this server has headroom (bak63); fallback: the **agent system** built on a frontier model (answer routine) | Tasks that need tools, PRs that modify repos, questions the local models couldn't answer |
-| Research | **Supplementary frontier model** jobs that run directly on this server (bak62; from bak63 whichever of the two has headroom) | Web research, writing and refreshing knowledge notes |
+| Work | Whichever of the three **supplementary frontier models** on this server has headroom (bak63); fallback: the **agent system** built on a frontier model (answer routine) | Tasks that need tools, PRs that modify repos, questions the local models couldn't answer |
+| Research | **Supplementary frontier model** jobs that run directly on this server (bak62; from bak63 whichever of the models has headroom, three since bak65) | Web research, writing and refreshing knowledge notes |
 
 ## Design goals
 
@@ -66,6 +66,7 @@ flowchart LR
 - **bak61 nudges with no content of their own:** messages such as "answer me", "still waiting?", "more detail" or "why?" use the same person's earlier request as the effective question for search queries, note selection, search and the research queue (`nudge_ctx_resolve`).
 - **bak60 1:1 DMs:** a DM from a member of the Catswords OSS server is treated like a direct mention and goes through the same pipeline (note answer -> local first -> research -> routine). Non-members are ignored silently (off with `dm_enabled`).
 - **bak63 supplementary frontier model pool:** there are now two supplementary frontier models, and research and FORWARD work (tasks that need tools, repo-change PRs, questions the local models could not answer) go to whichever has usage headroom. If neither has headroom or a run fails before posting, the wake goes to the answer routine as before (from 2026-12-12 21:11 KST the answer routine rejected requests for a while because its usage ran out). See the bak63 section in [docs/architecture.en.md](docs/architecture.en.md).
+- **bak65 third supplementary frontier model:** there are now three supplementary frontier models. The third is picked from the same pool by usage headroom (the remaining share of its weekly limit); on a limit, auth or unavailable error it goes into cooldown, is skipped, and the job is retried on another model. If its usage can't be read, its headroom counts as unknown and it ranks after models with known headroom. All three run without human approval. Removing its entry from the model list in the config takes it out at once (no restart needed). Test: `tmp/pool_test65.py` (8 samples).
 - **bak59 the judge is the Perplexity Decisions API:** `pplx-decider-v1.3` judges note and search answers, cutting about 15 s to about 0.3 s. The Gemma 4 12B IT judge runs only when the API is unusable. The note excerpt, question and answer are sent to the external API.
 - **bak57 gateway stall watchdog:** `loop_watch.py` tells a blocked event loop from a frozen box in `relay.log`.
 - **bak56:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers (server settings and prompt cache).
@@ -82,7 +83,7 @@ flowchart LR
 
 ## Naming
 
-The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers are referred to by their real names. The two models that do research and work on this server are called only "supplementary frontier model". The hosted answer side is described only with generic terms such as "frontier model", "agent system" and "routine" (a scheduled or triggered automated task).
+The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers are referred to by their real names. The three models that do research and work on this server are called only "supplementary frontier model". The hosted answer side is described only with generic terms such as "frontier model", "agent system" and "routine" (a scheduled or triggered automated task).
 
 ## Scope
 

@@ -83,18 +83,19 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
   `venv/bin/python search_store.py fetch -n 10` (대기 중인 페이지를 지금 변환), `venv/bin/python page_markdown.py stats`.
 - **설정(재시작 없이 반영, 기본 켬):** `page_markdown_enabled`, `page_markdown_context`, `page_markdown_context_chars`(1200), `page_markdown_context_extra_pages`(2), `page_markdown_max_chars`(40000), `page_markdown_max_bytes`(3000000), `page_markdown_fetch_timeout_s`(12), `page_markdown_min_gap_s`(1.0), `page_markdown_host_gap_s`(4.0), `page_markdown_max_per_hour`(120), `page_markdown_refetch_days`(14), `page_markdown_max_attempts`(3), `page_markdown_batch`(25), `page_markdown_prefetch_top_n`(3), `page_markdown_prefetch_deadline_s`(9), `page_markdown_pause_while_answering`(true).
 
-## 보조 프론티어 모델 풀 (bak63)
-- **두 개의 보조 프론티어 모델:** 이 서버에서 헤드리스로 도는 보조 프론티어 모델이 두 개가 됐어요. `frontier/pool.py`가 그때그때 여유가 있는 쪽을 골라 일을 맡겨요.
+## 보조 프론티어 모델 풀 (bak63, bak65)
+- **세 개의 보조 프론티어 모델:** 이 서버에서 헤드리스로 도는 보조 프론티어 모델이 세 개예요(bak63에서 두 개, bak65에서 세 번째를 더했어요). `frontier/pool.py`가 그때그때 여유가 있는 쪽을 골라 일을 맡겨요.
 - **맡는 일:** 리서치(신호·대기열 웨이크, 15분 갱신)와 FORWARD 작업(도구가 필요한 작업, 레포 수정 PR, 로컬로 답하지 못한 질문, 리서치 대기열의 후속 전달)이에요.
-- **사용량 측정:** 두 모델 모두 실행 중에 요금제 사용률(%)과 초기화 시각을 남겨요. 한쪽은 실행 출력의 사용량 이벤트(5시간 창, 7일 창)에서, 다른 쪽은 세션 기록의 사용량 정보(기본 창, 보조 창)에서 읽어 `frontier/usage.json`에 저장해요. 고르기 직전에 가장 최근 기록으로 다시 갱신하고, 초기화 시각이 지난 창은 0%로 봐요.
-- **선택 규칙:** 쿨다운 중이거나 어느 창이든 사용률이 85% 이상이면 제외 → 남은 쪽 중 여유가 큰 쪽 → 차이가 10%p 이내면 최근에 덜 쓴 쪽, 그다음 설정의 선호 순서예요.
-- **한도·인증 오류:** 그 모델은 초기화 시각까지(모르면 30분) 쿨다운에 들어가고, 아직 아무것도 게시하지 않았다면 바로 다른 모델로 다시 시도해요.
-- **동시 실행:** 모델마다 한 번에 하나만 돌아요. 리서치와 FORWARD는 서로 다른 모델에서 동시에 돌 수 있어요. 둘 다 바쁘면 직접 호출은 60초, 그 밖의 FORWARD는 180초, 리서치는 120초까지 기다려요.
+- **사용량 측정:** 세 모델 모두 요금제 사용률(%)과 초기화 시각을 읽을 수 있어요. 첫째는 실행 출력의 사용량 이벤트(5시간 창, 7일 창)에서, 둘째는 세션 기록의 사용량 정보(기본 창, 보조 창)에서, 셋째는 사용량 조회 명령의 주간 한도 남은 비율(사용률로 바꿔 저장)에서 읽어 `frontier/usage.json`에 저장해요. 고르기 직전에 가장 최근 기록으로 다시 갱신하고(셋째는 1분에 한 번, 모델 호출 없는 조회), 초기화 시각이 지난 창은 0%로 봐요. 셋째의 사용량을 한 번도 읽지 못했다면 여유를 모르는 것으로 취급해요.
+- **선택 규칙:** 쿨다운 중이거나 어느 창이든 사용률이 85% 이상이면 제외 → 남은 모델 중 여유가 큰 쪽 → 차이가 10%p 이내면 최근에 덜 쓴 쪽, 그다음 설정의 선호 순서예요. 여유를 모르는 모델은 여유를 아는 모델보다 뒤에 두고, 아는 모델이 하나도 없을 때만 써요.
+- **한도·인증·실행 불가 오류(한도 초과, 로그아웃, 실행 파일 없음):** 그 모델은 초기화 시각까지(모르면 30분) 쿨다운에 들어가고, 아직 아무것도 게시하지 않았다면 바로 다른 모델로 다시 시도해요.
+- **동시 실행:** 모델마다 한 번에 하나만 돌아요. 리서치와 FORWARD는 서로 다른 모델에서 동시에 돌 수 있어요. 모두 바쁘면 직접 호출은 60초, 그 밖의 FORWARD는 180초, 리서치는 120초까지 기다려요.
 - **대체 경로(루틴):** 여유 있는 모델이 없거나, 기다려도 자리가 나지 않거나, 실행이 아무것도 게시하지 못하고 실패하면 예전처럼 답변 루틴 웹훅으로 넘겨요. 넘기기 전에 봇이 그 채널에 이미 게시했는지 확인해서 두 번 답하지 않아요. 리서치는 여유가 없으면 대기열에 남고, 기존의 "2시간 뒤 루틴으로 전달" 규칙이 그대로 적용돼요.
 - **답변 지침:** 답변 루틴 지침 원본을 그대로 쓰고 세 군데만 바꿔요. payload는 실행 안에 바로 넣고, 문제를 알리는 상위 호출 대신 마지막 줄에 "FATAL:"을 남기며(실패로 처리), X 검색 도구 대신 웹 검색을 써요. reply.py 사용법, 절제 규칙, dev 브랜치 기준 PR과 공동 저자 표기, 안전 규칙, 모델 이름을 말하지 않는 규칙은 그대로예요.
 - **시간 제한:** 레포 요청 15분, 그 밖의 FORWARD 8분이에요. 리서치는 신호 15분, 정기 10분 그대로예요.
-- **권한:** 한쪽은 허용 도구 목록과 묻지 않는 모드, 다른 쪽은 작업 공간 쓰기 샌드박스(네트워크 허용), 승인 없음, 실시간 웹 검색으로 돌아요. 전체 우회 플래그는 쓰지 않아요. 실행 환경에서는 웹훅 시크릿과 Perplexity 키를 빼요.
+- **권한:** 사람이 승인을 눌러야 하는 단계 없이 돌아요. 첫째는 허용 도구 목록과 묻지 않는 모드, 둘째는 승인 없음과 샌드박스 없는 전체 접근(bak64)과 실시간 웹 검색, 셋째는 모든 도구 요청을 묻지 않고 자동 승인하는 모드(작업 폴더 신뢰 확인도 건너뜀)로 돌아요. 그래서 셋 다 셸, 네트워크, 홈 폴더의 설정·캐시 쓰기가 가능해요(실제 점검: 로그인 확인, 설정 폴더 쓰기, 캐시 폴더 만들기, 저장소 원격 조회). 실행 환경에서는 웹훅 시크릿과 Perplexity 키를 빼요.
 - **기록:** `frontier/dispatch-log.jsonl`(고른 모델, 이유, 건너뛴 모델과 이유, 대체 경로 이유), 게이트 로그의 `forward_via`(`pool` 또는 `routine`), 전체 출력은 `frontier/logs/`(600 권한)에 남아요.
-- **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(두 모델 목록), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120.
-- **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음).
+- **설정(gate_config.json, 실행마다 다시 읽음):** `forward_backend`(`pool` 기본, `routine`이면 예전처럼 바로 웹훅), `pool_engines`(모델 목록, 지금은 세 개), `pool_preference`, `pool_max_used_percent` 85, `pool_tie_margin` 10, `pool_cooldown_default_s` 1800, `pool_forward_wait_direct_s` 60, `pool_forward_wait_s` 180, `pool_forward_timeout_s` 480, `pool_forward_timeout_repo_s` 900, `pool_research_wait_s` 120.
+- **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음), `python3 tmp/pool_test65.py`(8개, 세 모델 선택과 셋째 모델의 출력·사용량 해석, 가짜 실행 파일 사용, 모델 호출 없음).
+- **롤백(셋째 모델만):** `pool_engines`에서 그 항목만 지우면 돼요(재시작 필요 없음). 실행 파일이 없거나 로그아웃 상태면 알아서 쿨다운에 들어가 건너뛰어요.
 - **롤백:** `"forward_backend": "routine"`(재시작 필요 없음), 또는 `.bak63` 파일을 되돌리고 relay를 재시작해요.
