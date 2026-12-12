@@ -96,3 +96,10 @@ Local models are named as they are; the hosted side is described generically.
 
 이 저장소에는 소스 코드, 토큰, 웹훅 주소, 서버·사용자 식별자, 대화 원문, 실제 지식 노트 내용이 들어 있지 않아요.
 No source, secrets, webhook URLs, IDs, chat logs or note contents are included.
+
+## 라이선스 / License
+
+이 저장소의 문서는 [크리에이티브 커먼즈 저작자표시-비영리-동일조건변경허락 4.0 국제 라이선스(CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.ko)로 배포해요. 전문은 [LICENSE](LICENSE)에 있어요.
+The documents in this repository are licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See [LICENSE](LICENSE).
+
+© 2026 Namhyeon Go

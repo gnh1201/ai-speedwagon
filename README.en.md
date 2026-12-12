@@ -93,3 +93,9 @@ The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers ar
 ## Scope
 
 This repository contains no source code, tokens, webhook URLs, server or user identifiers, raw chat logs, or actual knowledge note contents.
+
+## License
+
+The documents in this repository are licensed under the [Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0)](https://creativecommons.org/licenses/by-nc-sa/4.0/). The full text is in [LICENSE](LICENSE).
+
+© 2026 Namhyeon Go
