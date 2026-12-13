@@ -101,3 +101,10 @@ The Search API mostly returns URLs and short excerpts, so the pages behind the s
 - **Checks and tests:** `python3 frontier/pool.py status` (usage, headroom, cooldown and next choice per model), `python3 tmp/pool_test63.py` (8 samples, no model calls), `python3 tmp/pool_test65.py` (8 samples: three-model selection and parsing of the third model's output and usage, fake executables, no model calls).
 - **Rollback (third model only):** remove its entry from `pool_engines` (no restart needed). If its executable is missing or it is logged out, it goes into cooldown by itself and is skipped.
 - **Rollback:** `"forward_backend": "routine"` (no restart needed), or restore the `.bak63` files and restart the relay.
+
+## Deep research requests and notes (bak72, bak73)
+
+A deep research request skips the research queue and goes straight to the answer routine ([message-flow](message-flow.en.md)).
+- **Notes are a starting point:** before researching, the routine reads the note index (INDEX.md) and the related notes, and logs each read in research-log.md. It does not answer from the notes alone, though; it runs several fresh web searches, checks primary sources and then answers.
+- **Writing notes is optional:** if the findings are durable and technical, the routine may write or update a note following the existing note conventions (sources and dates, updating INDEX.md) and append a line to research-log.md. This is not mandatory, so it may be skipped.
+- **Scheduled research:** the scheduled research that runs every 45 minutes looks back at recent conversations and may investigate the same topic separately and add it to the notes. That is a fresh investigation, not a copy of what the routine found.
