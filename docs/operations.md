@@ -178,6 +178,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak71 | 리서치 실행(`research-*`)에서 보조 프론티어 모델의 검색 옵션을 모두 켬: 둘째 모델에 실시간 검색을 명시하고 검색 컨텍스트 크기를 high로(실행 인자), 첫째·셋째 모델은 검색 도구가 이미 모두 켜져 있어 변경 없음 / 답변 실행은 그대로 / `tmp/research_search_test71.py`. 롤백: `pool_research_search_all`을 false로(또는 `frontier/pool.py.bak71` 복원, relay 재시작 불필요) |
 | bak72 | 심층 조사·최신 정보 요청은 루틴으로 바로 전달: 새 규칙 파일 `deep_research.py`(정규식, 모델 호출 없음), gate가 노트 답변·분류·대기열·보조 프론티어 모델을 건너뛰고 FORWARD, relay가 페이로드에 `deep_research`·주제 힌트·신호 "deep-research" 추가, 루틴 전달 실패 때만 보조 프론티어 모델로 대체 / gate 로그 행에 `deep_research` / `tmp/deep_research_test72.py` / 롤백: `deep_research_to_routine`을 false로(재시작 불필요) 또는 `gate.py.bak72`, `relay.py.bak72` 복원 후 relay 재시작 |
 | bak73 | 심층 조사 인식 넓힘: "심층 조사/심층조사/심층 리서치/딥 리서치/deep research"가 있으면 뒤 표현과 상관없이 인식, 부정이 붙으면 제외. "깊게/깊이 파 줘·파달라·파서 알려줘", "깊게 찾아 달라" 같은 요청 추가 / `deep_research.py`만 변경 / `tmp/deep_research_test72.py` 탐지 목록 확장(8개 유지) / 롤백: `deep_research.py.bak73` 복원 후 relay 재시작, 또는 `deep_research_to_routine`을 false로. 2026-12-13 12:56 KST 저장된 답변 루틴 지침에 심층 조사 웨이크(페이로드 "deep_research": true) 전용 절 추가: 노트는 출발점으로만 쓰고 웹에서 직접 조사, 한국어·영어로 새로 여러 번 검색하고 1차 출처·날짜 확인과 두 곳 이상 교차 확인, 원래 메시지에 답장 하나(5–6문장 또는 짧은 목록, 미확인 내용 표시), 오래 쓸 만한 기술 내용은 선택적으로 노트와 research-log에 기록 |
+| bak76 | 소유자의 봇 수정 요청을 보조 프론티어 모델이 처리: 게이트가 소유자가 보낸 봇 수정 요청("봇/냥미네이터/게이트/릴레이 … 고쳐줘·바꿔줘")을 `selfmod.py` 러너로 넘김. 러너가 스냅샷 → 수정 → 검사·테스트 → 릴레이 재시작 → READY 확인을 하고, 실패하면 자동으로 되돌림. `gate_config.json` `selfmod_enabled`로 켜고 끔 |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -232,3 +233,11 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 - **코드 요청(bak66):** 코드를 요구하는 직접 호출은 로컬 답변 없이 풀로 FORWARD돼요. 풀이 못 맡으면 루틴, 둘 다 실패하면 `frontier/local-fallback-queue.jsonl` → relay의 `local_fallback_loop`가 로컬 경로를 한 번 실행해요. 루틴 전달 결과는 `frontier/routine-state.json`(상태 코드와 시각만)에, 대체 큐 이벤트는 `dispatch-log.jsonl`(`local-fallback-enqueued`)과 `relay.log`(`local fallback`)에 남아요. 자세한 내용은 [message-flow](message-flow.md).
 - **롤백(셋째 모델만):** `pool_engines`에서 그 항목만 지우면 돼요(재시작 필요 없음). 실행 파일이 없거나 로그아웃 상태면 알아서 쿨다운에 들어가 건너뛰어요.
 - **롤백:** `"forward_backend": "routine"`(재시작 필요 없음), 또는 `.bak63` 파일을 되돌리고 relay를 재시작해요.
+
+## 봇 수정 요청 (bak76)
+
+- **누가:** 서버 소유자만. 다른 사람의 같은 요청은 평소 경로로 가요.
+- **흐름:** 게이트(`_selfmod_check`) → 릴레이 `_selfmod_launch`(분리 실행) → `selfmod.py run`: 코드·설정·지침 스냅샷(`frontier/selfmod/<시각>/snapshot.tar.gz`) → 시작 안내 → 보조 프론티어 모델이 `frontier/selfmod.prompt.md` 지침대로 수정 → 러너가 바뀐 파일의 문법·JSON 검사, 엔진이 적은 테스트(최대 4개) 실행 → 릴레이 재시작 후 READY(150초) 확인 → 결과 보고.
+- **되돌림:** 검사·테스트 실패, 파일 삭제, 러너·지침 수정 시도, READY 없음, 러너 오류 중 하나라도 있으면 스냅샷으로 되돌리고 릴레이를 다시 켜요.
+- **제한:** 한 번에 하나(`frontier/locks/selfmod.lock`). 엔진은 프로세스 재시작, 디스코드 게시, 웹훅, 비밀값 출력, 파일 삭제를 하지 않아요.
+- **기록:** `frontier/selfmod-log.jsonl`. 테스트: `tmp/selfmod_test76.py`(엔진·게시·재시작은 가짜, 6개 사례).
