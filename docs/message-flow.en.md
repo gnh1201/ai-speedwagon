@@ -132,6 +132,7 @@ What happens to the hard rules that used to always forward:
 | image/attachment | unchanged FORWARD (no local image reading; a supplementary frontier model looks at the images, bak70) |
 | questions about the bot itself (identity, internals, routines/webhooks, questions addressing the bot in the second person) | unchanged (identity guard + playful reply, or FORWARD); never searched |
 | link + question | unchanged bak52 link research first |
+| deep research / up-to-date information request ("심층 조사해 줘", "최신 정보로 알려줘" etc.) | skips notes, queue and the supplementary frontier models; FORWARD straight to the routine (bak72) |
 
 ### Answer quality, note selection and speed (bak56)
 - **Top 3 pages first:** after the Perplexity search, the top 3 result pages are fetched and converted with MarkItDown before Gemma 4 12B IT answers (`page_markdown_prefetch_top_n` 3, `page_markdown_prefetch_deadline_s` 9 s). Already converted pages are used at once; the rest are fetched in a separate process, in parallel per host (4 s between requests to the same host; internal-address refusal, size and hourly limits unchanged). A page not ready by the deadline falls back to its API excerpt. Measured: 3 new pages (2 on the same host) in 5.5 s.
@@ -184,6 +185,13 @@ Owner request: "a request that asks for code should not go through the local pat
 - **Selection:** when there are images, only models listed in `pool_image_engines` (all three for now) are considered; the other selection rules (cooldown, skip at 85% usage or more, headroom, least recently used, preference) are unchanged. Only when no image-capable model can be used (the list is empty, or all are in cooldown or over the limit) does the wake go to the answer routine as before. A model that cannot open an image ends with a failure instead of guessing, so the routine takes over if nothing was posted yet.
 - **Unchanged cases:** if the images could not be downloaded (too large, download failed), the message is handled without images as before.
 - **Logs and rollback:** the forward rows in `frontier/dispatch-log.jsonl` carry `images` (the count) and the chosen model. Set `pool_image_forward` to false for the old behavior (no restart needed). Test: `tmp/image_pool_test70.py` (8 samples, stubbed runs).
+
+### Deep research requests (bak72)
+- **What is checked:** whether a direct mention, reply, bot-followup, DM or name-call message explicitly asks for a thorough investigation or up-to-date information, by regex (`deep_research.py`, no model call). Examples: "심층 조사해 줘", "깊게/자세히/제대로 조사해 줘", "새로 조사해 줘", "리서치해 줘", "최대한 찾아봐", "샅샅이 찾아봐", "최신 정보로 알려줘", "최신 소식 찾아줘", "검색해서 알려줘", "웹에서 찾아봐", "노트로 답하지 말고 …", and in English "deep research", "look it up thoroughly". Talk without an ask ("지금 조사 중이야", "조사 결과가 궁금해"), wording with "하지 마", and a plain "조사해 줘" do not match (a plain one keeps the old path). Identity and bot-internals questions about the bot, interjections and local fallback runs are excluded.
+- **What happens:** on a match the note answer, the FrogNano-4B-2609 classification, the research queue and the supplementary frontier models are all skipped and the message is **forwarded straight to the routine** (gate reason "deep research request → routine directly", label DEEP). The payload carries "deep_research": true, the signal "deep-research", a topic hint (when one can be derived) and a short instruction line; the routine researches on the web itself and answers once (the text for the saved routine prompt is added by the operator separately).
+- **Topic hint:** the topic named in the message itself, or, when there is none (for example "노트로 답하지 말고 심층 조사해 줘"), a short cut of the replied-to message and of the same member's previous message (within 15 minutes). Left out when nothing can be derived.
+- **On failure:** only when the routine is already recorded as unavailable (`routine_down_s`) or the webhook delivery errors or answers abnormally does the supplementary frontier model pool take it (the reason is written to the gate log reason).
+- **Log and rollback:** the gate log row carries `deep_research` (matched phrase, route, topic hint) and `forward_via`. Setting `deep_research_to_routine` to false restores the old behavior (no restart needed). Test: `tmp/deep_research_test72.py` (8 samples, stubs only, no webhook, pool or model calls).
 
 ## 3. Decisions
 

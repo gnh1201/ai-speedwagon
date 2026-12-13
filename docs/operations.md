@@ -126,6 +126,7 @@ tail -f relay.log
 | `code_request_inherit`, `code_request_inherit_window_s` | 봇 답변에 이어진 후속을 코드 요청으로 이어받기(false면 끔) / 봇 답변과 후속 사이 허용 시간(900초) |
 | `pool_image_forward`, `pool_image_engines` | 이미지 메시지를 이미지를 볼 수 있는 보조 프론티어 모델에게 보내기(false면 예전 동작) / 이미지를 볼 수 있는 모델 목록(비우면 이미지는 루틴으로) |
 | `pool_research_search_all` | 리서치 실행에서 보조 프론티어 모델의 검색 옵션을 모두 켜기(false면 예전 동작, bak71) |
+| `deep_research_to_routine`, `deep_research_context_window_s` | 심층 조사·최신 정보 요청을 루틴으로 바로 보내기(false면 예전 동작, bak72) / 주제 힌트에 쓸 앞선 메시지의 시간 범위(900초) |
 | `forward_backend`, `pool_engines`, `pool_*` | FORWARD를 풀 대신 곧바로 루틴 웹훅으로(`routine`) / 풀에서 모델 하나 빼기 / 선택·대기·시간 제한 값(아래 보조 프론티어 모델 풀 절) |
 | `research_queue_post_ack`, `research_queue_ack_interject`, `research_queue_ack_texts`, `research_scheduled_interval_s` | 대기열 확인 답글 켜기·끄기 / 끼어들기에도 확인 답글(기본 false) / 확인 답글 문구 14개 목록 / 정기 리서치 간격(초, 2700, 매 회 다시 읽음) |
 
@@ -175,6 +176,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak69 | 코드 요청 라우팅 보강: 짧은 "언어 + … + 코드/예제" 요청도 코드 요청으로 인식(오탐 방지: 명사로 끝나고 40자 이하일 때만) / 봇 답변에 이어진 후속은 부모 메시지가 코드 요청이었거나 봇 답변이 프론티어 쪽에서 나왔으면 코드 요청으로 이어받아 프론티어로 보냄(출처 기록 `reply-origin.json`, 최대 300건, 이유는 gate-log에 "inherited from parent ...") / `tmp/code_req_test69.py`. 롤백: `code_request_inherit`를 false로(짧은 요청 규칙은 `code_request.py.bak69` 복원) |
 | bak70 | 이미지 메시지는 보조 프론티어 모델이 이미지를 직접 보고 판단(프롬프트에 경로 목록과 열어 보라는 지시, 모델별 전달 방식, `pool_image_engines`에 있는 모델만 선택, 하나도 못 쓰면 루틴, dispatch-log에 `images`) / 세 모델 모두 시험 그림 판독 통과 / `tmp/image_pool_test70.py`. 롤백: `pool_image_forward`를 false로(또는 `frontier/pool.py.bak70` 복원) |
 | bak71 | 리서치 실행(`research-*`)에서 보조 프론티어 모델의 검색 옵션을 모두 켬: 둘째 모델에 실시간 검색을 명시하고 검색 컨텍스트 크기를 high로(실행 인자), 첫째·셋째 모델은 검색 도구가 이미 모두 켜져 있어 변경 없음 / 답변 실행은 그대로 / `tmp/research_search_test71.py`. 롤백: `pool_research_search_all`을 false로(또는 `frontier/pool.py.bak71` 복원, relay 재시작 불필요) |
+| bak72 | 심층 조사·최신 정보 요청은 루틴으로 바로 전달: 새 규칙 파일 `deep_research.py`(정규식, 모델 호출 없음), gate가 노트 답변·분류·대기열·보조 프론티어 모델을 건너뛰고 FORWARD, relay가 페이로드에 `deep_research`·주제 힌트·신호 "deep-research" 추가, 루틴 전달 실패 때만 보조 프론티어 모델로 대체 / gate 로그 행에 `deep_research` / `tmp/deep_research_test72.py` / 롤백: `deep_research_to_routine`을 false로(재시작 불필요) 또는 `gate.py.bak72`, `relay.py.bak72` 복원 후 relay 재시작 |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
