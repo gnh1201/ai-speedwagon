@@ -14,7 +14,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 작업, 상위 3개 미리 처리
 ├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록 (bak57)
 ├─ research_gate.py             # 리서치 웨이크 판단과 리서치 작업 실행 (bak62)
-├─ 리서치 작업 폴더/               # run.py(signal/scheduled/precheck), scheduler.sh, 저장된 지침, runs.jsonl, logs/ (bak62)
+├─ research/                    # run.py(signal/scheduled/precheck), scheduler.sh, 저장된 지침, runs.jsonl, logs/ (bak62)
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
@@ -120,7 +120,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고(bak63) 에이�
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
 | `knowledge/**` | 리서치 작업, 답변 루틴(`참조` 기록) | 노트, 목차, 리서치 로그, 커서 |
-| 리서치 작업 폴더 `runs.jsonl`, `logs/`, `payloads/` | 리서치 작업 | 실행 기록(시작·끝·종료 코드·소요 시간), 전체 출력, 받은 웨이크 payload (bak62) |
+| `research/runs.jsonl`, `logs/`, `payloads/` | 리서치 작업 | 실행 기록(시작·끝·종료 코드·소요 시간), 전체 출력, 받은 웨이크 payload (bak62) |
 
 ## 비밀 정보
 봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요.

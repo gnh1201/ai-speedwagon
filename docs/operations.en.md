@@ -38,7 +38,7 @@ Every 30 seconds: check the relay process + if the `heartbeat` file is older tha
 | `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | Research wake decisions, name-call decisions (RULE_YES/RULE_NO when the model fails), brief records |
 | `interject-log.jsonl` | One line per interjection decision: P(INTERJECT), decision, what the rules would have done, fallback reason, latency |
 | `search-store/` | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), the `answer.busy` marker that pauses the background worker during an answer |
-| research job folder `runs.jsonl`, `logs/`, `scheduler.log` | research job (supplementary frontier model) records: start/end/skip, exit code, duration, timed out or not, number of completion lines added / full output per run / output of the scheduled-run script (bak62) |
+| `research/runs.jsonl`, `logs/`, `scheduler.log` | research job (supplementary frontier model) records: start/end/skip, exit code, duration, timed out or not, number of completion lines added / full output per run / output of the scheduled-run script (bak62) |
 | `frontier/` | pool records: `usage.json` (usage and cooldown per model), `dispatch-log.jsonl` (choices, skips, fallback reasons), `local-fallback-queue.jsonl` (local fallback queue for code requests), `routine-state.json` (last routine hand-off result), `logs/` (full output per run) (bak63, bak66) |
 | `reply-origin.json` | record of whether a user message was answered by the frontier side or locally, and whether it was a code request (at most 300 entries, for follow-up inheritance, bak69). No message text is stored |
 | `usage_notice.log`, `keepawake.log` | Notice script, device suspension detection |

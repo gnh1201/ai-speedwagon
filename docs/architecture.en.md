@@ -14,7 +14,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background worker, top-3 prefetch
 ├─ loop_watch.py                # event-loop / process stall logging (bak57)
 ├─ research_gate.py             # research wake decisions and starting the research job (bak62)
-├─ research job folder/         # run.py (signal/scheduled/precheck), scheduler.sh, saved instructions, runs.jsonl, logs/ (bak62)
+├─ research/                  # run.py (signal/scheduled/precheck), scheduler.sh, saved instructions, runs.jsonl, logs/ (bak62)
 ├─ research_queue.py            # research queue and follow-up answer tick
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
@@ -120,7 +120,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
 | `knowledge/**` | research jobs, answer routine (`참조` entries) | notes, index, research log, read positions |
-| research job folder `runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration), full output, received wake payloads (bak62) |
+| `research/runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration), full output, received wake payloads (bak62) |
 
 ## Secrets
 The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes.

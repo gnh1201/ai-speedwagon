@@ -38,7 +38,7 @@ tail -f relay.log
 | `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단(모델 실패 시 RULE_YES/RULE_NO), 브리프 기록 |
 | `interject-log.jsonl` | 끼어들기 판단 한 건당 한 줄: P(INTERJECT), 결정, 규칙이었다면의 결정, 대체 이유, 지연 |
 | `search-store/` | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), 답변 중 백그라운드 작업을 멈추는 `answer.busy` 표식 |
-| 리서치 작업 폴더 `runs.jsonl`, `logs/`, `scheduler.log` | 리서치 작업(보조 프론티어 모델) 실행 기록: start/end/skip, 종료 코드, 소요 시간, 시간 초과 여부, 추가된 완료 줄 수 / 실행별 전체 출력 / 정기 실행 스크립트 출력 (bak62) |
+| `research/runs.jsonl`, `logs/`, `scheduler.log` | 리서치 작업(보조 프론티어 모델) 실행 기록: start/end/skip, 종료 코드, 소요 시간, 시간 초과 여부, 추가된 완료 줄 수 / 실행별 전체 출력 / 정기 실행 스크립트 출력 (bak62) |
 | `frontier/` | 풀 기록: `usage.json`(모델별 사용률·쿨다운), `dispatch-log.jsonl`(선택·건너뜀·대체 경로 이유), `local-fallback-queue.jsonl`(코드 요청 로컬 대체 큐), `routine-state.json`(마지막 루틴 전달 결과), `logs/`(실행별 전체 출력) (bak63, bak66) |
 | `reply-origin.json` | 사용자 메시지를 프론티어 쪽이 답했는지 로컬이 답했는지와 코드 요청 여부의 기록(최대 300건, 후속 상속용, bak69). 본문은 저장하지 않아요 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
