@@ -192,6 +192,7 @@ Owner request: "a request that asks for code should not go through the local pat
 - **Topic hint:** the topic named in the message itself, or, when there is none (for example "노트로 답하지 말고 심층 조사해 줘"), a short cut of the replied-to message and of the same member's previous message (within 15 minutes). Left out when nothing can be derived.
 - **On failure:** only when the routine is already recorded as unavailable (`routine_down_s`) or the webhook delivery errors or answers abnormally does the supplementary frontier model pool take it (the reason is written to the gate log reason).
 - **Log and rollback:** the gate log row carries `deep_research` (matched phrase, route, topic hint) and `forward_via`. Setting `deep_research_to_routine` to false restores the old behavior (no restart needed). Test: `tmp/deep_research_test72.py` (8 samples, stubs only, no webhook, pool or model calls).
+- **bak73 wider recognition:** if the words "심층 조사", "심층 리서치", "딥 리서치" or "deep research" appear, the message counts as a deep research request whatever follows (for example "심층 조사로 확인해 줘", "심층 조사 결과 알려줘"). It does not count when a negation is attached, such as "하지 마/말고/안 해도/필요 없어" or English "no / don't / without". Requests like "깊게/깊이 (더 깊게) 파 줘·파달라·파서 알려줘", "깊게 찾아 달라" and "깊이 알아봐 달라" are included too (endings -달라/-주세요/-줄래 included). Widened because the 13:00 request did not match the old rule. To roll back, restore `deep_research.py.bak73` (relay restart needed).
 
 ## 3. Decisions
 
