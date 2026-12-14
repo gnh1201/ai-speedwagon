@@ -16,10 +16,10 @@ tail -f relay.log
 - **Full restart:** stop both the watchdog and relay, then run `./start.sh`.
 - If the box was replaced or rebooted and the watchdog is gone, run `./start.sh` again from a shell that has the environment variables.
 - The config (`gate_config.json`) is **hot-reloaded**, so most changes don't need a restart.
-- The Python virtual environment can be recreated with `python3 -m venv venv && venv/bin/pip install discord.py requests`. Page conversion (`page_markdown.py`) also needs MarkItDown with PDF support. The Perplexity API key is read from a mode-600 file.
+- The Python virtual environment can be recreated with `python3 -m venv venv && venv/bin/pip install discord.py requests`. Page conversion (`page_markdown.py`) also needs MarkItDown with PDF support. The required packages are pinned in `requirements.txt`, and if the virtual environment is missing or broken, `ensure-env.sh` rebuilds it automatically when the bot starts (bak79). The Perplexity API key is read from a mode-600 file.
 
 ## Watchdog (`watchdog.sh`)
-Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check the 45-minute research refresh script (bak62, started if missing) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
+Every 30 seconds: check the relay process + if the `heartbeat` file is older than 180 seconds, kill and restart it (right before starting it, `ensure-env.sh` restores the environment, bak79–bak80) → check the usage notice script → call the local model server start scripts (FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → check the 45-minute research refresh script (bak62, started if missing) → check keepawake. `keepawake.sh` logs time gaps when the device was suspended.
 
 ### Watchdog routine (2026-12-13)
 `watchdog.sh` keeps processes alive every 30 seconds; the watchdog routine takes a wider look every 15 minutes, except 03–07 KST when the channels had no messages. It was added at the owner's request.
@@ -182,6 +182,8 @@ Features were added in `bakNN` units at the owner's request.
 | bak77 | once a bot change passes its checks and the relay restart, the runner sends the change (request, summary, files, tests, diff path) to the routine (`selfmod_report_routine`). The routine posts nothing to Discord, records the context in `knowledge/bot-changes.md`, and updates and pushes these docs. The editing engine no longer edits the docs itself. |
 | bak78 | the routine webhook secret is read from a cloud secret store (Key Vault): `routine_webhook.secret()` caches it in memory only for 1 hour and rereads it once on a 401 or 403. If the store can't be reached, the old environment variable is used. |
 | selfmod 20261214-110523 | Note answers follow the question's topic first (owner's bot-change request): the `kb_answer.py` answer instructions now say "don't use a [memo] about a different product or topic than the question asks about, and SKIP when there is no reliable evidence for the core of the question". Rollback: restore `kb_answer.py.bak60` and restart relay |
+| bak79 | automatic environment restore after a box restart: a restart removed the relay virtual environment and the supplementary frontier model executable links in `/usr/local/bin`, so relay could not start and a bot-change request ended with "no engine". `watchdog.sh` now runs `ensure-env.sh` right before starting relay |
+| bak80 | the cloud CLI (used to read Key Vault) is restored too: installed in a virtual environment in the home folder, which survives restarts, and its `/usr/local/bin` link is checked every time |
 
 ### Recent changes (bak45–bak53)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
@@ -249,3 +251,13 @@ When a question had entered the research queue and the asker then replied with o
 
 - **Reports:** after a change, the runner sends a `selfmod_report: true` payload to the routine. The routine reads the diff (`changes.diff`, mode 0600), records it in `knowledge/bot-changes.md`, then updates and pushes these docs (Korean and English). The result goes to `selfmod.log_file` as `docs-updated` or `docs-skipped`.
 - **Secret:** the webhook secret lives in a cloud secret store (Key Vault). The relay reads it with the signed-in CLI and keeps it in memory only; it is never written to logs or files.
+
+### Restoring the environment after a restart (bak79–bak80)
+
+When the box restarts, system paths outside the work folder are reset and the relay virtual environment can disappear. So `watchdog.sh` runs `ensure-env.sh` right before starting relay. If everything is already fine, it does nothing.
+
+- **Virtual environment:** if the required packages can't be imported, it deletes `venv` and rebuilds it from `requirements.txt`.
+- **Supplementary frontier model executables:** the pool (`frontier/pool.py`) looks for them in `/usr/local/bin`. If a link is missing and the real file is in the home folder (`~/.local/bin`), it links it again.
+- **Clearing cooldowns:** if it relinked anything, it clears only the cooldowns in `frontier/usage.json` that came from a missing executable, so requests right after the restore aren't blocked.
+- **Cloud CLI:** installed in a home-folder virtual environment (`~/.local/az-venv`); its `/usr/local/bin` link is restored, and the environment is reinstalled if it is gone. The sign-in stays in the home folder, so no new sign-in was needed. While the CLI is unavailable, the secret is read from the environment variable.
+- **Records:** each restore leaves an `ensure-env:` line in `watchdog.log`.
