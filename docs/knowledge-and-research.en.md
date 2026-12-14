@@ -32,6 +32,7 @@ This is stage 6 in [message-flow](message-flow.en.md). Key points:
 - Answers don't use phrases like "according to the notes/memo".
 - **Evidence size.** The note excerpt is at most 8 lines / 1000 characters. A local-first answer uses 900 characters of note plus a search block of up to 1200 characters (about 2100 characters of evidence in all), and the answer is limited to 220 tokens (`note_answer_max_tokens`).
 - **Judge (bak59).** After the rule checks, the PASS/FAIL judge is the Perplexity Decisions API (`pplx-decider-v1.3`): if any of ten yes/no questions about the same evidence has a problem probability of 0.5 or higher, the result is FAIL, and a FAIL from the API is final. The Gemma 4 12B IT judge runs only when the API is unusable ([message-flow](message-flow.en.md)).
+- **Question topic first (2026-12-14).** The answer instructions follow the question's topic and intent first. A note about a different product or topic than the question asks about is not used, and when there is no reliable evidence for the core of the question the answer is SKIP (rollback: `kb_answer.py.bak60`).
 
 ## Research queue lifecycle
 
