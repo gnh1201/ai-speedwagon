@@ -42,7 +42,7 @@ Gate errors, model errors, timeouts, lock wait exceeded, Gemma 4 12B IT down, ju
 ## 7. Work and approval rules
 - Repo changes are made **as PRs**. `repo_scope.py` checks whether the repo is one the operator maintains; if not, the request is declined. The requester is recorded as a co-author on the commit.
 - Repo PR requests are accepted only on the main community server. Additional servers get direct replies only.
-- The operator's rule: **behavior is not changed without the owner's explicit approval.** Every change is made at the owner's request, a `.bakNN` backup is made before the change, and a flag to turn it off is provided.
+- The operator's rule: **behavior is not changed without the owner's explicit approval.** Every change is made at the owner's request, the starting state is recorded with git before the change (a `.bakNN` backup before 2026-12-19), and a flag to turn it off is provided.
 - Deleting messages, posting externally, and actions that cost money are not done without a request.
 
 ## Supplementary frontier model pool (bak63, bak65)

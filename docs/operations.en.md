@@ -91,7 +91,7 @@ The work type evaluation uses a dataset of real messages labeled by a human (rul
 
 There are two ways.
 1. **Config flags** (no restart needed): see the table below.
-2. **Restoring backups:** every change leaves backups such as `gate.py.bakNN`, `relay.py.bakNN`, `kb_answer.py.bakNN`, `gate_config.json.bakNN` and `README.md.bakNN`. Restart relay after restoring.
+2. **Restoring from git history (since 2026-12-19):** the code is managed with git. To go back to an earlier state, find the commit with `git log`, take the files from that commit (`git checkout <commit> -- <file>`) and restart relay. The old `.bakNN` backup files are no longer in the work folder. The bak0–bak83 backups were turned into commits in git history, and the original backup files are kept in an archive outside the repository. A `.bakNN` restore named in the history below means taking it from git history or from this archive.
 
 | Flag (`gate_config.json`) | When turned off |
 |---|---|
@@ -133,7 +133,7 @@ There are two ways.
 Disabling the Gemma 4 12B IT server: create the marker file and stop the server on 8092. Meanwhile, note answers and small-talk answers go to FORWARD.
 
 ## History (2026-12)
-Features were added in `bakNN` units at the owner's request.
+Features were added in `bakNN` units at the owner's request, up to bak83. Since 2026-12-19 the change history is kept as git commits.
 
 | Version | Contents |
 |---|---|
@@ -187,6 +187,7 @@ Features were added in `bakNN` units at the owner's request.
 | bak81 | document attachments go through the local answer path (owner's bot-change request, selfmod 20261214-125910): only images used to be counted, so a PDF or other document was invisible to the gate; the local answer failed without the document, went through the research queue, and the routine finally read the file itself (the 2026-12-14 12:43 KST request took about 2.5 minutes). Now documents on a direct call or bot-followup (or on the message it replies to) are converted by the new `doc_attach.py` with MarkItDown, and Gemma 4 12B IT answers from a document excerpt + a web search on the document title + notes. If conversion or the local answer fails, it is handed to the routine as before. On/off: `gate_config.json` `doc_local_answer`. Known: the rebuilt virtual environment lacks the PDF, DOCX and PPTX converter modules, so PDFs still go to the routine until `venv/bin/pip install 'markitdown[pdf,docx,pptx]==0.1.10'` is run once (`requirements.txt` is updated) |
 | bak82 | document questions also use the research queue (owner's bot-change request, selfmod 20261214-130806): in bak81 a document question the local path could not answer skipped the research queue and went straight to the routine. Now `doc_queue_plan()` in `gate.py` queues the attachment URLs like link research; once a note exists Gemma 4 12B IT answers locally, otherwise it is handed to the routine as before. Work requests, questions about the bot, English messages, queue off or full, and the local reply rate cap still go to the routine. On/off: `gate_config.json` `doc_research_queue`. Rollback: restore `*.bak82` |
 | bak83 | the routine installs dependencies a bot change found missing: the supplementary frontier model does not install packages itself; it lists them in the result's `needs_install` and adds them to `requirements.txt` (pip, pinned) or `system-packages.txt` (apt). The runner passes them in the routine report, and the routine installs only PyPI packages into the venv and only apt packages from the default repositories, then restarts relay. `ensure-env.sh` reinstalls when `requirements.txt` changes and reinstalls packages missing from `system-packages.txt`. The document converter modules (PDF, DOCX, PPTX) were installed the same day |
+| 2026-12-19 git migration | version control moved from `.bakNN` backups to git (private repository). The old bak0–bak83 backups were turned into commits in git history in order, and the original backup files are kept in an archive outside the repository. Backups from attempts that were rolled back (bak84–bak87) were not added to the history. Webhook URLs that were written directly in the code were moved to an untracked local config file (`.webhook_urls.json`, mode 600) and masked in the past history too. Instead of a snapshot, `selfmod.py` records the base commit with git, commits and pushes a verified change, and rolls back with git on failure. Tests run with `venv/bin/python` |
 
 ### Recent changes (bak45–bak53)
 When a question had entered the research queue and the asker then replied with only a mention, the reply used to be passed to the agent as "needs context", which produced an answer, and shortly afterwards the research follow-up answer was posted too, so **the same question was answered twice**. Now (1) a mention-only reply is treated like "다시 답변해줘" ("answer again"), so the reply target becomes the question and the reply is merged into the same path and the same queue item, and (2) before a follow-up answer or a hand-off to the agent, the bot checks whether it already answered and skips if so.
@@ -245,8 +246,10 @@ When a question had entered the research queue and the asker then replied with o
 ## Bot change requests (bak76)
 
 - **Who:** only the server owner. The same request from anyone else takes the normal path.
-- **Flow:** gate (`_selfmod_check`) → relay `_selfmod_launch` (detached) → `selfmod.py run`: snapshot of code, config and instructions (`frontier/selfmod/<time>/snapshot.tar.gz`) → start notice → a supplementary frontier model edits following `frontier/selfmod.prompt.md` → the runner checks syntax and JSON of the changed files and runs the tests the engine listed (at most 4) → restarts the relay and waits for READY (150 s) → reports.
-- **Rollback:** a failed check or test, a deleted file, an attempt to change the runner or its instructions, no READY, or a runner error restores the snapshot and restarts the relay.
+- **Flow:** gate (`_selfmod_check`) → relay `_selfmod_launch` (detached) → `selfmod.py run`: record the base commit (`git rev-parse HEAD`, since 2026-12-19; before that, a snapshot of code, config and instructions, `frontier/selfmod/<time>/snapshot.tar.gz`) → start notice → a supplementary frontier model edits following `frontier/selfmod.prompt.md` → the runner checks syntax and JSON of the changed files and runs the tests the engine listed (at most 4) → restarts the relay and waits for READY (150 s) → reports.
+- **Commit (since 2026-12-19):** if the checks, tests and restart all pass and files changed, the runner saves the diff against the base commit as `changes.diff`, runs `git add -A`, commits as `selfmod: <summary>` and pushes to `origin main`. If the push fails, the local commit is kept and a warning is logged. The commit hash goes into `result.json` and the routine report.
+- **Test runner (since 2026-12-19):** tests run with `venv/bin/python` instead of the system `python3`, with the repository root on the module path.
+- **Rollback:** a failed check or test, a deleted file, an attempt to change the runner or its instructions, no READY, or a runner error rolls back with git (`git checkout -- .` restores tracked files and `git clean -fd` removes newly created files that are not ignored; runtime files listed in `.gitignore` stay as they are). Then the relay is restarted.
 - **Limits:** one at a time (`frontier/locks/selfmod.lock`). The engine does not restart processes, post to Discord, call webhooks, print secrets or delete files.
 - **Records:** `frontier/selfmod-log.jsonl`. Test: `tmp/selfmod_test76.py` (stubbed engine, posting and restart; 6 cases).
 

@@ -24,7 +24,7 @@ The core idea is **separation of roles**.
 3. **It doesn't reveal its identity.** The bot never says which model or provider it runs on. Two layers prevent this: question routing and an output filter.
 4. **It fails safely.** If a local model is down or slow, or its decision is unclear, the bot doesn't make up an answer; it hands the message to the agent (fail-open / forward).
 5. **It's quiet.** Several layers of rate limiting and duplicate prevention keep it from talking too much in a channel.
-6. **It's reversible.** Most features can be turned off with a single flag in the config file, and a backup (`.bakNN`) is kept for every change.
+6. **It's reversible.** Most features can be turned off with a single flag in the config file, and every change is kept as a git commit (a `.bakNN` backup before 2026-12-19).
 
 ## Architecture at a glance
 
