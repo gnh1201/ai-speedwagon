@@ -82,6 +82,7 @@ flowchart LR
 - **Page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research jobs use those passages.
 - **Local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
 - **Durable background pipelines on DBOS:** since 2026-12-20, the research queue trigger, follow-up answer and timeout forward, the local fallback for code requests, and page text conversion run on durable queues of DBOS 3.9.0 (SQLite mode) on the same event loop as relay. If relay restarts, finished steps (for example the Gemma 4 12B IT follow-up answer generation) reuse their stored results, and a separate ledger (`dbos_delivered.sqlite`) blocks duplicate sends. Real-time receiving and the gate, direct llama.cpp calls, detached processes and the watchdog are left as they were. Details: "Durable background pipelines" in [docs/architecture.en.md](docs/architecture.en.md).
+- **Config schema on msgspec:** since 2026-12-20, `gate_config.json` is validated when it is read by a msgspec 0.23.0 struct (`schemas.py`). If it has a key typo, a wrong type or malformed JSON, the error is logged and the last-known-good config is kept. The same module also validates DBOS workflow payloads and JSONL queue records. Details: "Config and payload schema validation" in [docs/architecture.en.md](docs/architecture.en.md).
 
 ## Docs
 

@@ -83,6 +83,7 @@ flowchart LR
 - **페이지 본문:** 저장된 검색 결과의 페이지를 백그라운드에서 받아 MarkItDown으로 Markdown 변환·축적하고, 로컬 답변과 리서치 작업이 그 본문 단락을 써요.
 - **로컬 우선:** 작업 요청만 루틴이 답하고, 나머지는 Gemma 4 12B IT가 노트 + Perplexity Search API 결과(축적 저장소)로 답해요.
 - **영속 백그라운드 파이프라인은 DBOS:** 2026-12-20부터 리서치 대기열의 트리거·후속 답변·타임아웃 전달, 코드 요청의 로컬 대체, 페이지 본문 변환은 relay와 같은 이벤트 루프에서 도는 DBOS 3.9.0(SQLite 모드)의 영속 큐로 실행돼요. relay가 재시작되면 끝난 단계(예: Gemma 4 12B IT 후속 답변 생성)는 저장된 결과를 다시 쓰고, 중복 전송은 별도 장부(`dbos_delivered.sqlite`)로 막아요. 실시간 수신·게이트, llama.cpp 직접 호출, 분리 실행 프로세스와 워치독은 그대로 둬요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "영속 백그라운드 파이프라인" 절을 보세요.
+- **설정 스키마는 msgspec:** 2026-12-20부터 `gate_config.json`은 msgspec 0.23.0 구조체(`schemas.py`)로 읽는 시점에 검증해요. 키 이름 오타, 타입 오류, 깨진 JSON이 있으면 오류를 기록하고 마지막으로 정상 읽은 설정을 유지해요. 같은 모듈이 DBOS 워크플로 페이로드와 JSONL 대기열 레코드도 검증해요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "설정·페이로드 스키마 검증" 절을 보세요.
 
 ## 문서 / Docs
 

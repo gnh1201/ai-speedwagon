@@ -20,6 +20,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ research/                  # run.py (signal/scheduled/precheck), scheduler.sh, saved instructions, runs.jsonl, logs/
 ├─ research_queue.py            # research queue file (research-queue.jsonl) and status handling
 ├─ dbos_runtime.py              # DBOS 3.9.0 (SQLite) durable queues and workflows: research queue, local fallback, page conversion (2026-12-20)
+├─ schemas.py                   # msgspec 0.23.0 schema validation: gate_config.json, DBOS payloads, JSONL queue records (2026-12-20)
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ lang.py                      # reply-language check (English message -> English reply), no model call
@@ -35,11 +36,12 @@ discord-relay/                  # project layout (relative paths)
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ watchdog-routine-check.py    # check script of the watchdog routine; skips a duplicate run within 180 s of the previous one
 ├─ start.sh, watchdog.sh, keepawake.sh
-├─ gate_config.json             # hot-reloaded configuration
+├─ gate_config.json             # hot-reloaded configuration (validated by GateConfig in schemas.py)
 ├─ knowledge/                   # knowledge notes (INDEX.md, research-log.md, per-topic .md, state.json)
 ├─ search-store/                # search store (store.sqlite3, searches.jsonl, pages/)
 ├─ test_intent_hint.py          # offline unit tests for the request-intent summary (2026-12-19)
 ├─ test_dbos_runtime.py         # offline tests for the DBOS durable pipelines (2026-12-20)
+├─ test_schemas.py              # offline tests for the msgspec schema validation (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS state, duplicate-send ledger (runtime, not in the repository)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
@@ -110,6 +112,15 @@ Since 2026-12-20, only three background pipelines that take long or would be cos
 - Direct llama.cpp HTTP calls (`gate._chat`, grammar (GBNF), `cache_prompt`) and the in-memory locks.
 - `research_loop()` / `research_gate.check_and_post`: a single hand-off backed by `research_buffer.json`, so there is no intermediate step to preserve, and a failure is retried on the next cycle.
 - Detached processes (`frontier/pool.py`, `research/run.py`, `selfmod.py`, `research/scheduler.sh`) and OS supervision (`watchdog.sh`, `keepawake.sh`, etc.): they must keep running independently of relay restarts, and `selfmod.py` changes the code itself, which does not fit workflow replay.
+
+### Config and payload schema validation (msgspec 0.23.0) — `schemas.py`
+Since 2026-12-20, `gate_config.json` and the JSON exchanged between modules are validated with **msgspec 0.23.0** (`msgspec==0.23.0`) structs (`schemas.py`). The goal is to catch key typos and type mistakes in an edited config at the moment it is read.
+
+- **`gate_config.json`.** `GateConfig` declares the 191 valid configuration keys and rejects unknown keys (`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)` validates the file and returns a plain dict with **only the keys present in the file**, so each caller's own `.get(...)` defaults keep working. If the file has a key typo, a wrong value type (for example a string where a number is expected) or malformed JSON, the error is logged once per file modification time and the **last-known-good config** is kept. If no good config has been read yet (cold start), the caller's `fallback` (module defaults) is used. Wired into `gate.config()`, `search_store.cfg()` (`page_markdown` reads its settings through it too), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py` and `watchdog-routine-check.py`.
+- **DBOS workflow payloads.** The arguments of the five workflows are checked on enqueue against strict structs (`ResearchTriggerPayload`, `ResearchFollowupPayload`, `ResearchTimeoutPayload`, `LocalFallbackPayload`, `PageMarkdownBatchPayload`, all rejecting unknown fields). On a mismatch it only logs a warning and passes the payload on, so a pending reply is never dropped because of validation.
+- **JSONL queue records.** `ResearchQueueItem` (`research-queue.jsonl`), `ResearchDoneRow` (`research-done.jsonl`) and `LocalFallbackItem` (`frontier/local-fallback-queue.jsonl`) allow extra fields for backward compatibility with older rows. Malformed or schema-invalid rows are skipped (`research_queue.py`, `frontier/local_fallback.py`).
+- **System `python3` compatibility.** Detached processes such as `frontier/pool.py`, `research/run.py` and `selfmod.py` run under the system `python3`, which has no msgspec. `schemas.py` therefore imports msgspec optionally and, without it, falls back to the plain standard-library `json` behaviour with no `ImportError` (no validation).
+- **Tests.** `venv/bin/python test_schemas.py` (5 tests): the live config validates and returns the same dict as the file; a typo key keeps the last-known-good config and logs once per modification time; wrong-type rejection, cold-start fallback to defaults, malformed JSON and integers accepted for float fields; DBOS payload validation and rejection; JSONL row validation and legacy-row compatibility.
 
 ### Routines and research jobs
 FORWARD answers are handled first by the supplementary frontier model pool, with the agent-system routine as the fallback; research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.

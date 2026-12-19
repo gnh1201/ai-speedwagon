@@ -185,6 +185,13 @@ classDiagram
     +page_markdown_batch_workflow() page conversion batch
     +DeliveredStore dbos_delivered.sqlite duplicate-send guard
   }
+  class schemas_py {
+    <<schemas.py>>
+    +load_gate_config() validate gate_config.json, keep last-known-good on error
+    +GateConfig 191 valid configuration keys, unknown keys rejected
+    +check_payload() validate DBOS workflow payloads
+    +decode_jsonl_line() validate JSONL queue rows
+  }
   class research_gate_py {
     <<research_gate.py>>
     +collect() collect research signals
@@ -203,6 +210,11 @@ classDiagram
   relay_py --> research_queue_py : enqueue, look up items
   relay_py --> dbos_runtime_py : launch, enqueue workflows
   dbos_runtime_py --> research_queue_py : read and record queue status
+  dbos_runtime_py --> schemas_py : validate workflow payloads
+  research_queue_py --> schemas_py : validate JSONL rows
+  gate_py --> schemas_py : validate gate_config.json
+  search_store_py --> schemas_py : validate gate_config.json
+  selfmod_py ..> schemas_py : validate gate_config.json
   dbos_runtime_py --> research_gate_py : post_wake
   dbos_runtime_py --> kb_answer_py : answer_from_note
   dbos_runtime_py ..> page_markdown_py : run conversion in a separate process

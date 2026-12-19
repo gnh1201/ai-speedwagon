@@ -20,6 +20,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ research/                    # run.py(signal/scheduled/precheck), scheduler.sh, 저장된 지침, runs.jsonl, logs/
 ├─ research_queue.py            # 리서치 대기열 파일(research-queue.jsonl)과 상태 관리
 ├─ dbos_runtime.py              # DBOS 3.9.0 (SQLite) 영속 큐·워크플로: 리서치 대기열, 로컬 대체, 페이지 변환 (2026-12-20)
+├─ schemas.py                   # msgspec 0.23.0 스키마 검증: gate_config.json, DBOS 페이로드, JSONL 대기열 레코드 (2026-12-20)
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ lang.py                      # 답변 언어 판정(영어 메시지 → 영어 답변), 모델 호출 없음
@@ -35,11 +36,12 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ watchdog-routine-check.py    # 워치독 루틴의 점검 스크립트, 직전 실행 뒤 180초 안의 중복 실행은 건너뜀
 ├─ start.sh, watchdog.sh, keepawake.sh
-├─ gate_config.json             # 핫 리로드 설정
+├─ gate_config.json             # 핫 리로드 설정 (schemas.py의 GateConfig로 검증)
 ├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
 ├─ search-store/                # 검색 저장소 (store.sqlite3, searches.jsonl, pages/)
 ├─ test_intent_hint.py          # 요청 의도 요약 오프라인 단위 테스트 (2026-12-19)
 ├─ test_dbos_runtime.py         # DBOS 영속 파이프라인 오프라인 테스트 (2026-12-20)
+├─ test_schemas.py              # msgspec 스키마 검증 오프라인 테스트 (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS 상태, 중복 전송 방지 장부 (런타임, 저장소에는 없음)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
@@ -110,6 +112,15 @@ relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지�
 - llama.cpp 직접 HTTP 호출(`gate._chat`, 문법(GBNF), `cache_prompt`)과 메모리 안의 잠금.
 - `research_loop()` / `research_gate.check_and_post`: `research_buffer.json`에 기대는 한 번의 전달이라 보존할 중간 단계가 없고, 실패하면 다음 주기에 다시 시도해요.
 - 분리 실행 프로세스(`frontier/pool.py`, `research/run.py`, `selfmod.py`, `research/scheduler.sh`)와 OS 감시(`watchdog.sh`, `keepawake.sh` 등): relay 재시작과 따로 살아 있어야 하고, `selfmod.py`는 코드 자체를 바꾸므로 워크플로 재실행과 맞지 않아요.
+
+### 설정·페이로드 스키마 검증 (msgspec 0.23.0) — `schemas.py`
+2026-12-20부터 `gate_config.json`과 모듈 사이에 오가는 JSON을 **msgspec 0.23.0**(`msgspec==0.23.0`) 구조체(Struct)로 검증해요(`schemas.py`). 목적은 설정을 고치다 생긴 오타나 타입 실수를 읽는 시점에 바로 잡아내는 거예요.
+
+- **`gate_config.json`.** `GateConfig`는 유효한 설정 키 191개를 선언하고, 모르는 키를 거부해요(`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)`은 파일을 검증한 뒤 **파일에 실제로 있는 키만** 담은 보통 사전(dict)을 돌려줘요. 그래서 호출하는 쪽의 `.get(...)` 기본값은 예전처럼 동작해요. 키 이름 오타, 값 타입 오류(예: 숫자 자리에 문자열), 깨진 JSON이 들어오면 파일 수정 시각마다 한 번만 오류를 기록하고, **마지막으로 정상 읽은 설정**을 그대로 써요. 아직 정상 설정을 읽은 적이 없으면(처음 기동) 호출하는 쪽이 넘긴 `fallback`(모듈 기본값)을 써요. 연결된 곳: `gate.config()`, `search_store.cfg()`(`page_markdown`도 이 설정을 써요), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py`, `watchdog-routine-check.py`.
+- **DBOS 워크플로 페이로드.** 다섯 워크플로의 인자를 엄격한 구조체(`ResearchTriggerPayload`, `ResearchFollowupPayload`, `ResearchTimeoutPayload`, `LocalFallbackPayload`, `PageMarkdownBatchPayload`, 모두 모르는 필드 거부)로 큐에 넣을 때 검증해요. 맞지 않으면 경고만 남기고 그대로 넘겨서, 기다리는 답변이 검증 때문에 버려지지 않게 해요.
+- **JSONL 대기열 레코드.** `ResearchQueueItem`(`research-queue.jsonl`), `ResearchDoneRow`(`research-done.jsonl`), `LocalFallbackItem`(`frontier/local-fallback-queue.jsonl`)은 예전 행과의 호환을 위해 추가 필드를 허용해요. 깨졌거나 스키마에 맞지 않는 행은 건너뛰어요(`research_queue.py`, `frontier/local_fallback.py`).
+- **시스템 `python3` 호환.** 분리 실행되는 `frontier/pool.py`, `research/run.py`, `selfmod.py` 등은 msgspec이 없는 시스템 `python3`로 실행돼요. 그래서 `schemas.py`는 msgspec을 선택적으로 불러오고, 없으면 `ImportError` 없이 예전처럼 표준 `json`으로만 읽어요(검증 없음).
+- **테스트.** `venv/bin/python test_schemas.py`(5개): 라이브 설정이 검증을 통과하고 파일과 같은 사전을 돌려주는지, 오타 키일 때 마지막 정상 설정을 유지하고 수정 시각마다 한 번만 기록하는지, 타입 오류 거부·처음 기동 시 기본값 대체·깨진 JSON·float 자리에 정수 허용, DBOS 페이로드 검증과 거부, JSONL 행 검증과 예전 행 호환.
 
 ### 루틴과 리서치 작업
 FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 시스템의 루틴이 대체하며, 리서치는 이 서버에서 직접 도는 **보조 프론티어 모델** 작업이 맡아요. 셋 다 같은 파일 약속을 따라요.

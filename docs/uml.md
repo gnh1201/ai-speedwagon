@@ -185,6 +185,13 @@ classDiagram
     +page_markdown_batch_workflow() 페이지 변환 배치
     +DeliveredStore dbos_delivered.sqlite 중복 전송 방지
   }
+  class schemas_py {
+    <<schemas.py>>
+    +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
+    +GateConfig 유효한 설정 키 191개, 모르는 키 거부
+    +check_payload() DBOS 워크플로 페이로드 검증
+    +decode_jsonl_line() JSONL 대기열 행 검증
+  }
   class research_gate_py {
     <<research_gate.py>>
     +collect() 리서치 신호 수집
@@ -203,6 +210,11 @@ classDiagram
   relay_py --> research_queue_py : enqueue, 대상 조회
   relay_py --> dbos_runtime_py : launch, 워크플로 넣기
   dbos_runtime_py --> research_queue_py : 대기열 상태 조회·기록
+  dbos_runtime_py --> schemas_py : 워크플로 페이로드 검증
+  research_queue_py --> schemas_py : JSONL 행 검증
+  gate_py --> schemas_py : gate_config.json 검증
+  search_store_py --> schemas_py : gate_config.json 검증
+  selfmod_py ..> schemas_py : gate_config.json 검증
   dbos_runtime_py --> research_gate_py : post_wake
   dbos_runtime_py --> kb_answer_py : answer_from_note
   dbos_runtime_py ..> page_markdown_py : 별도 프로세스 변환 실행
