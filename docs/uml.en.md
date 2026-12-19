@@ -22,6 +22,7 @@ sequenceDiagram
   participant M as Gemma 4 12B IT
   participant J as Perplexity Decisions API
   participant Q as research_queue.py
+  participant DB as dbos_runtime.py (DBOS queues)
   participant RJ as Research job (supplementary frontier model pool)
   participant FP as Supplementary frontier model pool · answer routine
 
@@ -68,17 +69,20 @@ sequenceDiagram
         G-->>R: QUEUE + intent_hint
         R->>D: acknowledgement reply (not for interjections · duplicates)
         R->>Q: enqueue (intent_hint stored in the item)
-        Q->>RJ: research wake (15-second tick, rate capped)
+        R->>DB: enqueue trigger workflow from the 15-second check
+        DB->>Q: prepare trigger targets and wake content
+        DB->>RJ: research wake (rate capped)
         RJ->>RJ: research and write a knowledge/ note
         RJ-->>Q: research-done.jsonl
-        Q->>LF: kb_answer.answer_from_note (with the stored intent_hint)
+        R->>DB: enqueue follow-up workflow after detecting completion
+        DB->>LF: kb_answer.answer_from_note (with the stored intent_hint, stored as a step)
         LF->>M: follow-up answer from that note · judge
         M-->>LF: answer
-        LF-->>Q: answer or failure
+        LF-->>DB: answer or failure
         alt follow-up answer succeeds
-          Q->>D: reply to the original question
+          DB->>D: reply to the original question (duplicates blocked by dbos_delivered.sqlite)
         else failure · 2-hour timeout
-          Q->>FP: FORWARD (up to 3 attempts)
+          DB->>FP: FORWARD (up to 3 attempts, durable wait between retries)
         end
       else not a queue candidate · judge FAIL
         G-->>R: FORWARD
@@ -93,6 +97,7 @@ sequenceDiagram
 ```
 
 - The request-intent summary is not merged into the gate classification or work-type calls; it is requested separately only when the message enters the local answer path (or is put on the research queue). See "Why it stays a separate call" in [message-flow](message-flow.en.md).
+- Since 2026-12-20, the research queue trigger, follow-up answer and timeout forward run as DBOS workflows. If relay restarts, finished steps (for example the Gemma 4 12B IT follow-up answer generation) reuse their stored results (see "Durable background pipelines" in [architecture](architecture.en.md)).
 - The judge is the Perplexity Decisions API; only when the API is unavailable does Gemma 4 12B IT judge instead.
 - A deep research request is FORWARDed straight to the routine at the rules stage, before the model stages (to the supplementary frontier model pool if the routine POST fails).
 - Errors, timeouts and unclear decisions end in FORWARD (fail-open).
@@ -110,7 +115,9 @@ classDiagram
     +handle_message() signal decision and batching
     +_gate_then_post() call gate.decide and act on the decision
     +do_forward() forward to the supplementary frontier model pool or routine
-    +research_queue_loop() queue tick every 15 seconds
+    +research_queue_loop() find items every 15 seconds and enqueue them on DBOS
+    +local_fallback_loop() move JSONL fallback rows into DBOS
+    +page_markdown_poll_loop() enqueue the page conversion workflow
   }
   class gate_py {
     <<gate.py>>
@@ -156,15 +163,27 @@ classDiagram
     <<page_markdown.py>>
     +prefetch() convert top result pages ahead of the answer
     +context_block() page-text passages
-    +start_worker() background conversion worker
+    +set_wake_callback() send conversion requests to the DBOS queue
+    +_spawn_batch() convert in a separate nice -n 10 process
     +set_busy() pause conversion while answering
   }
   class research_queue_py {
     <<research_queue.py>>
     +enqueue() add item and link duplicates
-    +tick() trigger, finish done items, timeouts
+    +untriggered(), due() find items to trigger, finish or time out
+    +mark_triggered(), update() record status
     +build_wake() research wake content
     +pick_ack() choose acknowledgement text
+  }
+  class dbos_runtime_py {
+    <<dbos_runtime.py>>
+    +launch_dbos() start DBOS on the same asyncio loop, register concurrency=1 queues
+    +research_trigger_workflow() research wake
+    +research_followup_workflow() follow-up answer from the note, or forward
+    +research_timeout_workflow() timeout forward
+    +local_fallback_workflow() local fallback for code requests
+    +page_markdown_batch_workflow() page conversion batch
+    +DeliveredStore dbos_delivered.sqlite duplicate-send guard
   }
   class research_gate_py {
     <<research_gate.py>>
@@ -181,7 +200,13 @@ classDiagram
   }
 
   relay_py --> gate_py : gate.decide
-  relay_py --> research_queue_py : enqueue, tick
+  relay_py --> research_queue_py : enqueue, look up items
+  relay_py --> dbos_runtime_py : launch, enqueue workflows
+  dbos_runtime_py --> research_queue_py : read and record queue status
+  dbos_runtime_py --> research_gate_py : post_wake
+  dbos_runtime_py --> kb_answer_py : answer_from_note
+  dbos_runtime_py ..> page_markdown_py : run conversion in a separate process
+  page_markdown_py ..> dbos_runtime_py : wake() conversion request
   relay_py --> selfmod_py : _selfmod_launch detached
   gate_py --> selfmod_py : _selfmod_check
   gate_py --> request_intent_py : _intent_hint, _intent_for_queue

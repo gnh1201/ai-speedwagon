@@ -14,11 +14,12 @@ discord-relay/                  # project layout (relative paths)
 ├─ local_first.py               # local-first answers: note + Perplexity Search API results + page passages -> kb_answer
 ├─ request_intent.py            # one-sentence request-intent summary (FrogNano-4B-2609) -> reference in the note-answer prompt (2026-12-19)
 ├─ search_store.py              # Perplexity Search API client, accumulated search store, query cache and request caps
-├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background worker, top-3 prefetch
+├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background conversion (requested by the DBOS queue), top-3 prefetch
 ├─ loop_watch.py                # event-loop / process stall logging
 ├─ research_gate.py             # research wake decisions and starting the research job
 ├─ research/                  # run.py (signal/scheduled/precheck), scheduler.sh, saved instructions, runs.jsonl, logs/
-├─ research_queue.py            # research queue and follow-up answer tick
+├─ research_queue.py            # research queue file (research-queue.jsonl) and status handling
+├─ dbos_runtime.py              # DBOS 3.9.0 (SQLite) durable queues and workflows: research queue, local fallback, page conversion (2026-12-20)
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ lang.py                      # reply-language check (English message -> English reply), no model call
@@ -38,6 +39,8 @@ discord-relay/                  # project layout (relative paths)
 ├─ knowledge/                   # knowledge notes (INDEX.md, research-log.md, per-topic .md, state.json)
 ├─ search-store/                # search store (store.sqlite3, searches.jsonl, pages/)
 ├─ test_intent_hint.py          # offline unit tests for the request-intent summary (2026-12-19)
+├─ test_dbos_runtime.py         # offline tests for the DBOS durable pipelines (2026-12-20)
+├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS state, duplicate-send ledger (runtime, not in the repository)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
 ├─ run-llama.sh                 # starts the FrogNano-4B-2609 server (called by the watchdog)
@@ -53,7 +56,8 @@ A discord.py gateway client (intents: guilds, guild_messages, message_content, d
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
 - Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). The supplementary frontier models open the images at these paths themselves.
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
-- Background loops: research signal loop, research queue loop (15 s polling), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, checks the fallback queue every 5 s).
+- DBOS start: `main()` calls `DBOS.launch()` on the same asyncio loop to start the durable background queues (see "Durable background pipelines" below).
+- Background loops: research signal loop, research queue loop (every 15 s it looks for pending, completed and timed-out items and enqueues DBOS workflows), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, every 5 s it moves rows from `frontier/local-fallback-queue.jsonl` into the DBOS queue), page conversion poll loop (`page_markdown_poll_loop`, enqueues the DBOS page conversion workflow).
 - A REST poller fills in messages that the gateway missed.
 
 ### gate (`gate.py`)
@@ -78,7 +82,7 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 Per-topic Markdown notes built up by the research jobs (supplementary frontier model), plus `INDEX.md`. For details, see [knowledge-and-research](knowledge-and-research.en.md).
 
 ### Local-first answers, search and page text (`local_first.py`, `search_store.py`, `page_markdown.py`)
-`local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. `page_markdown.py` also runs a background worker that converts pending pages; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
+`local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. The conversion of pending pages by `page_markdown.py` is run in a separate process by the DBOS queue; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
 
 ### External APIs (Perplexity)
 - **Search API** (`search_store.py`): search results for local-first answers, with hourly and daily request caps and a cache.
@@ -89,7 +93,23 @@ Per-topic Markdown notes built up by the research jobs (supplementary frontier m
 Inside relay, a coroutine stamps the loop every 0.5 s and a separate thread watches it. It logs nothing normally; if the loop is blocked for more than 2 s it logs `loop-lag`, and if the whole process was frozen it logs `process-pause` in `relay.log` ([operations](operations.en.md#gateway-stall-diagnosis)).
 
 ### Research queue (`research_queue.py`)
-Queues technical questions that the notes don't cover, starts the research job, and once research is done, a local model posts a follow-up answer.
+Queues technical questions that the notes don't cover, starts the research job, and once research is done, a local model posts a follow-up answer. Since 2026-12-20, the trigger, the follow-up answer and the timeout forward run as DBOS workflows (see "Durable background pipelines" below).
+
+### Durable background pipelines (DBOS 3.9.0, SQLite) — `dbos_runtime.py`
+Since 2026-12-20, only three background pipelines that take long or would be costly to lose on a restart run on **DBOS 3.9.0** (SQLite mode) (`dbos==3.9.0`). DBOS runs on the **same asyncio event loop** as relay.py: `main()` calls `DBOS.launch()` before the Discord client starts, and shuts DBOS down when it ends. The real-time front of the conversation is left as it was.
+
+- **Separate storage.** Workflow, queue and step state lives in `dbos_system.sqlite`, and the ledger that prevents duplicate sends lives in `dbos_delivered.sqlite` (WAL mode). Both are separate files from the search store `search-store/store.sqlite3`.
+- **Common rules.** Every workflow uses `WorkflowSerializationFormat.PORTABLE` (JSON only). Instead of Discord objects (`discord.Message`, `discord.TextChannel`), only channel and message identifiers and dicts are passed, and the posting step finds the target by identifier. Every queue has `concurrency=1`, so heavy work runs one job at a time, and recovery is limited to `max_recovery_attempts=3`. Workflow bodies are deterministic; all time, config, file, model, subprocess and Discord I/O happens inside `@DBOS.step()`. So if relay restarts in the middle, finished steps reuse their stored results and the workflow continues from the step where it stopped. Workflow IDs follow fixed rules (for example the item id, or a 30 s bucket), so enqueuing the same job twice collapses into one.
+- **Research queue** (`research_trigger_queue`, `research_followup_queue`). `research_queue_loop` only looks for pending, completed and timed-out items every 15 s and enqueues workflows. The workflows are split into the trigger (`research_trigger_workflow`), the follow-up answer (`research_followup_workflow`) and the timeout forward (`research_timeout_workflow`). The expensive Gemma 4 12B IT follow-up answer generation is stored as a step, so it is not redone after a restart. Follow-up posts and forwards are recorded in `dbos_delivered.sqlite` so they are not sent twice. The wait between forward retries is a durable sleep (`DBOS.sleep`). The contract with the external research job, `research-queue.jsonl` / `research-done.jsonl`, is unchanged.
+- **Local fallback** (`local_fallback_queue`). The local answer for a code request that failed on the frontier side runs as a durable workflow (`local_fallback_workflow`). Unlike the earlier fire-and-forget handling, the workflow waits until the local answer path (`_gate_then_post`) finishes and records its status. Items older than 30 minutes, or whose payload file is missing, are dropped. Rows that the detached supplementary frontier model pool (`frontier/pool.py`) leaves in `frontier/local-fallback-queue.jsonl` are picked up by `local_fallback_loop` every 5 s and moved into the DBOS queue (a bridge). If moving a row fails, it is put back into the JSONL file. If DBOS has not launched yet, relay also writes to the JSONL file. Whether a row was executed is recorded in `dbos_delivered.sqlite`, so the same row is not handled twice.
+- **Page conversion** (`page_markdown_queue`). Instead of the earlier daemon thread, requests made when new search results are saved (`page_markdown.wake()`) and periodic checks (`page_markdown_poll_loop`, every 120 s by default) are grouped into 30 s buckets and put on a `concurrency=1` queue. The workflow runs the conversion only when URLs are pending and the hourly cap is not reached, and the conversion step retries once on failure (`retries_allowed=True`, `max_attempts=2`). The separate `nice -n 10 page_markdown.py worker` process is kept so MarkItDown memory stays isolated from relay.
+- **Tests.** `venv/bin/python test_dbos_runtime.py` (7 tests): end-to-end runs of the three pipelines, recovery after a restart without re-running a finished model step, duplicate-send blocking, timeout retry, and `concurrency=1` serialization.
+
+**Deliberately left outside DBOS**
+- Real-time `on_message`, batching (`coalesce_s`), typing indicators, fast gate calls (`classify`, `name_call`, `work_type`, `prefilter`, `request_intent`), `ticker()`, `poller()`: writing to SQLite for every message would add latency, and replaying after a restart could send stale answers to conversations that have moved on.
+- Direct llama.cpp HTTP calls (`gate._chat`, grammar (GBNF), `cache_prompt`) and the in-memory locks.
+- `research_loop()` / `research_gate.check_and_post`: a single hand-off backed by `research_buffer.json`, so there is no intermediate step to preserve, and a failure is retried on the next cycle.
+- Detached processes (`frontier/pool.py`, `research/run.py`, `selfmod.py`, `research/scheduler.sh`) and OS supervision (`watchdog.sh`, `keepawake.sh`, etc.): they must keep running independently of relay restarts, and `selfmod.py` changes the code itself, which does not fit workflow replay.
 
 ### Routines and research jobs
 FORWARD answers are handled first by the supplementary frontier model pool, with the agent-system routine as the fallback; research is handled by **supplementary frontier model** jobs that run directly on this server. All three follow the same file contract.
@@ -124,7 +144,9 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | event logs |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | name-call decisions, wake brief records |
 | `interject-log.jsonl` | relay | interjection decisions (probability, decision, rule comparison, fallback reason) |
-| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | pool, relay | usage and cooldown per model, selection records, local fallback queue for code requests, last routine hand-off result (status code and time only), full output per run |
+| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | pool, relay | usage and cooldown per model, selection records, local fallback queue for code requests (rows left by the detached pool are moved into the DBOS queue by relay), last routine hand-off result (status code and time only), full output per run |
+| `dbos_system.sqlite` | relay (`dbos_runtime.py`) | DBOS workflow, queue and step state |
+| `dbos_delivered.sqlite` | relay (`dbos_runtime.py`) | duplicate-send ledger (WAL mode): follow-up posts, forwards, local fallback runs |
 | `search-store/**` | relay, page worker | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |

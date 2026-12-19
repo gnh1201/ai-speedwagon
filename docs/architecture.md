@@ -14,11 +14,12 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ local_first.py               # 로컬 우선 답변: 노트 + Perplexity Search API 결과 + 페이지 구절 → kb_answer
 ├─ request_intent.py            # 요청 의도 한 문장 요약 (FrogNano-4B-2609) → 노트 답변 프롬프트 참고 (2026-12-19)
 ├─ search_store.py              # Perplexity Search API 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
-├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 작업, 상위 3개 미리 처리
+├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 변환(DBOS 큐가 요청), 상위 3개 미리 처리
 ├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록
 ├─ research_gate.py             # 리서치 웨이크 판단과 리서치 작업 실행
 ├─ research/                    # run.py(signal/scheduled/precheck), scheduler.sh, 저장된 지침, runs.jsonl, logs/
-├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
+├─ research_queue.py            # 리서치 대기열 파일(research-queue.jsonl)과 상태 관리
+├─ dbos_runtime.py              # DBOS 3.9.0 (SQLite) 영속 큐·워크플로: 리서치 대기열, 로컬 대체, 페이지 변환 (2026-12-20)
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ lang.py                      # 답변 언어 판정(영어 메시지 → 영어 답변), 모델 호출 없음
@@ -38,6 +39,8 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
 ├─ search-store/                # 검색 저장소 (store.sqlite3, searches.jsonl, pages/)
 ├─ test_intent_hint.py          # 요청 의도 요약 오프라인 단위 테스트 (2026-12-19)
+├─ test_dbos_runtime.py         # DBOS 영속 파이프라인 오프라인 테스트 (2026-12-20)
+├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS 상태, 중복 전송 방지 장부 (런타임, 저장소에는 없음)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
 ├─ run-llama.sh                 # FrogNano-4B-2609 서버 기동 (watchdog이 호출)
@@ -53,7 +56,8 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
 - 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 보조 프론티어 모델이 이 경로의 이미지를 직접 열어 봐요.
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
-- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초 폴링), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 대체 큐 확인).
+- DBOS 기동: `main()`이 같은 asyncio 루프에서 `DBOS.launch()`를 불러 영속 백그라운드 큐를 띄워요(아래 "영속 백그라운드 파이프라인" 절).
+- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초마다 대기·완료·타임아웃 항목을 찾아 DBOS 워크플로에 넣음), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 `frontier/local-fallback-queue.jsonl`의 항목을 DBOS 큐로 옮김), 페이지 변환 주기 루프(`page_markdown_poll_loop`, DBOS 페이지 변환 워크플로를 넣음).
 - REST 폴러가 게이트웨이가 놓친 메시지를 보완해요.
 
 ### gate (`gate.py`)
@@ -78,7 +82,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 리서치 작업(보조 프론티어 모델)이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 로컬 우선 답변·검색·페이지 본문 (`local_first.py`, `search_store.py`, `page_markdown.py`)
-`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`는 대기 중인 페이지를 변환하는 백그라운드 작업도 돌리는데, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 외부 API (Perplexity)
 - **Search API** (`search_store.py`): 로컬 우선 답변의 검색 결과. 시간·일 단위 요청 한도와 캐시가 있어요.
@@ -89,7 +93,23 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지켜봐요. 평소에는 아무것도 기록하지 않고, 루프가 2초 넘게 막히면 `loop-lag`, 프로세스 전체가 멈췄으면 `process-pause`를 `relay.log`에 남겨요([operations](operations.md#게이트웨이-멈춤-진단)).
 
 ### 리서치 대기열 (`research_queue.py`)
-노트에 없는 기술 질문을 줄 세워 두고 리서치 작업을 실행하고, 끝나면 로컬 모델이 후속 답변을 달아요.
+노트에 없는 기술 질문을 줄 세워 두고 리서치 작업을 실행하고, 끝나면 로컬 모델이 후속 답변을 달아요. 2026-12-20부터 트리거·후속 답변·타임아웃 전달은 DBOS 워크플로로 실행돼요(아래 "영속 백그라운드 파이프라인" 절).
+
+### 영속 백그라운드 파이프라인 (DBOS 3.9.0, SQLite) — `dbos_runtime.py`
+2026-12-20부터, 오래 걸리거나 재시작 때 잃으면 아까운 백그라운드 파이프라인 세 개만 **DBOS 3.9.0**(SQLite 모드)으로 돌려요(`dbos==3.9.0`). DBOS는 relay.py와 **같은 asyncio 이벤트 루프**에서 떠요. `main()`이 디스코드 클라이언트를 시작하기 전에 `DBOS.launch()`를 부르고, 끝날 때 정리해요. 실시간 대화 앞단은 그대로 둬요.
+
+- **저장소 분리.** 워크플로·큐·단계 상태는 `dbos_system.sqlite`, 중복 전송을 막는 장부는 WAL 모드의 `dbos_delivered.sqlite`예요. 둘 다 검색 저장소 `search-store/store.sqlite3`와 다른 파일이에요.
+- **공통 규칙.** 모든 워크플로는 `WorkflowSerializationFormat.PORTABLE`(JSON만)을 써요. 디스코드 객체(`discord.Message`, `discord.TextChannel`) 대신 채널·메시지 식별자와 사전(dict)만 넘기고, 게시 단계에서 식별자로 대상을 찾아요. 큐는 모두 `concurrency=1`이라 무거운 작업이 한 번에 하나씩만 돌고, 복구 시도는 `max_recovery_attempts=3`으로 제한해요. 워크플로 본문은 결정적으로 두고, 시각·설정·파일·모델·서브프로세스·디스코드 입출력은 모두 `@DBOS.step()` 안에서 해요. 그래서 중간에 relay가 재시작되면 끝난 단계의 결과를 저장소에서 다시 쓰고 멈춘 단계부터 이어가요. 워크플로 식별자는 정해진 규칙(예: 항목 id, 30초 구간)으로 만들어서 같은 일을 두 번 넣어도 하나로 합쳐져요.
+- **리서치 대기열** (`research_trigger_queue`, `research_followup_queue`). `research_queue_loop`는 15초마다 대기·완료·타임아웃 항목을 찾아 워크플로에 넣기만 해요. 워크플로는 트리거(`research_trigger_workflow`), 후속 답변(`research_followup_workflow`), 타임아웃 전달(`research_timeout_workflow`)로 나뉘어요. 비용이 큰 Gemma 4 12B IT 후속 답변 생성은 단계로 저장되어, 재시작해도 다시 만들지 않아요. 후속 답변 게시와 전달은 `dbos_delivered.sqlite`에 기록해 두 번 나가지 않게 막아요. 전달 재시도 사이의 대기는 영속 대기(`DBOS.sleep`)예요. 외부 리서치 작업과의 약속인 `research-queue.jsonl` / `research-done.jsonl`은 그대로예요.
+- **로컬 대체** (`local_fallback_queue`). 코드 요청이 프론티어 쪽에서 실패한 뒤의 로컬 답변을 영속 워크플로(`local_fallback_workflow`)로 실행해요. 결과를 기다리지 않고 띄우던 예전 방식과 달리, 로컬 답변 경로(`_gate_then_post`)가 끝날 때까지 워크플로가 기다리고 상태를 남겨요. 30분이 지났거나 페이로드 파일이 없는 항목은 버려요. 분리 실행되는 보조 프론티어 모델 풀(`frontier/pool.py`)이 `frontier/local-fallback-queue.jsonl`에 남긴 항목은 `local_fallback_loop`가 5초마다 가져와 DBOS 큐로 옮겨요(다리 역할). 옮기기에 실패하면 항목을 JSONL에 되돌려요. DBOS가 아직 뜨지 않았으면 relay도 JSONL에 넣어요. 실행 여부는 `dbos_delivered.sqlite`에 기록해 같은 항목을 두 번 처리하지 않아요.
+- **페이지 변환** (`page_markdown_queue`). 예전 데몬 스레드 대신, 새 검색 결과가 저장될 때의 요청(`page_markdown.wake()`)과 주기 확인(`page_markdown_poll_loop`, 기본 120초마다)이 30초 구간으로 묶여 `concurrency=1` 큐에 들어가요. 워크플로는 대기 중인 URL이 있고 시간당 한도 안일 때만 변환을 실행하고, 변환 단계는 실패하면 한 번 더 시도해요(`retries_allowed=True`, `max_attempts=2`). MarkItDown 메모리를 relay와 나누지 않도록 `nice -n 10 page_markdown.py worker` 별도 프로세스는 그대로예요.
+- **테스트.** `venv/bin/python test_dbos_runtime.py`(7개): 세 파이프라인 전체 흐름, 재시작 뒤 끝난 모델 단계를 다시 실행하지 않는 복구, 중복 전송 차단, 타임아웃 재시도, `concurrency=1` 직렬화.
+
+**DBOS 밖에 그대로 둔 것**
+- 실시간 `on_message`, 배치 모으기(`coalesce_s`), 입력 중 표시, 빠른 게이트 호출(`classify`, `name_call`, `work_type`, `prefilter`, `request_intent`), `ticker()`, `poller()`: 메시지마다 SQLite를 쓰면 늦어지고, 재시작 때 다시 실행하면 지난 대화에 늦은 답이 나갈 수 있어요.
+- llama.cpp 직접 HTTP 호출(`gate._chat`, 문법(GBNF), `cache_prompt`)과 메모리 안의 잠금.
+- `research_loop()` / `research_gate.check_and_post`: `research_buffer.json`에 기대는 한 번의 전달이라 보존할 중간 단계가 없고, 실패하면 다음 주기에 다시 시도해요.
+- 분리 실행 프로세스(`frontier/pool.py`, `research/run.py`, `selfmod.py`, `research/scheduler.sh`)와 OS 감시(`watchdog.sh`, `keepawake.sh` 등): relay 재시작과 따로 살아 있어야 하고, `selfmod.py`는 코드 자체를 바꾸므로 워크플로 재실행과 맞지 않아요.
 
 ### 루틴과 리서치 작업
 FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 시스템의 루틴이 대체하며, 리서치는 이 서버에서 직접 도는 **보조 프론티어 모델** 작업이 맡아요. 셋 다 같은 파일 약속을 따라요.
@@ -124,7 +144,9 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 | `research-queue-log.jsonl`, `research-gate-log.jsonl` | relay | 이벤트 로그 |
 | `name-call-log.jsonl`, `brief-log.jsonl` | relay | 이름 호출 판단, 웨이크 브리프 기록 |
 | `interject-log.jsonl` | relay | 끼어들기 판단 (확률, 결정, 규칙 비교, 대체 이유) |
-| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | 풀, relay | 모델별 사용률·쿨다운, 선택 기록, 코드 요청 로컬 대체 큐, 마지막 루틴 전달 결과(상태 코드와 시각만), 실행별 전체 출력 |
+| `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | 풀, relay | 모델별 사용률·쿨다운, 선택 기록, 코드 요청 로컬 대체 큐(분리 실행 풀이 남기면 relay가 DBOS 큐로 옮김), 마지막 루틴 전달 결과(상태 코드와 시각만), 실행별 전체 출력 |
+| `dbos_system.sqlite` | relay (`dbos_runtime.py`) | DBOS 워크플로·큐·단계 상태 |
+| `dbos_delivered.sqlite` | relay (`dbos_runtime.py`) | 중복 전송 방지 장부(WAL 모드): 후속 답변 게시, 전달, 로컬 대체 실행 |
 | `search-store/**` | relay, 페이지 작업 | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |

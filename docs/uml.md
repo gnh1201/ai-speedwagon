@@ -22,6 +22,7 @@ sequenceDiagram
   participant M as Gemma 4 12B IT
   participant J as Perplexity Decisions API
   participant Q as research_queue.py
+  participant DB as dbos_runtime.py (DBOS 큐)
   participant RJ as 리서치 작업 (보조 프론티어 모델 풀)
   participant FP as 보조 프론티어 모델 풀 · 답변 루틴
 
@@ -68,17 +69,20 @@ sequenceDiagram
         G-->>R: QUEUE + intent_hint
         R->>D: 확인 답글 (끼어들기 · 중복 제외)
         R->>Q: enqueue (항목에 intent_hint 저장)
-        Q->>RJ: 리서치 웨이크 (15초 틱, 횟수 제한)
+        R->>DB: 15초 확인에서 트리거 워크플로 넣기
+        DB->>Q: 트리거 대상과 웨이크 내용 준비
+        DB->>RJ: 리서치 웨이크 (횟수 제한)
         RJ->>RJ: 조사 후 knowledge/ 노트 작성
         RJ-->>Q: research-done.jsonl
-        Q->>LF: kb_answer.answer_from_note (저장된 intent_hint 포함)
+        R->>DB: 완료 감지 후 후속 답변 워크플로 넣기
+        DB->>LF: kb_answer.answer_from_note (저장된 intent_hint 포함, 단계로 저장)
         LF->>M: 그 노트로 후속 답변 생성 · 판정
         M-->>LF: 답변
-        LF-->>Q: 답변 또는 실패
+        LF-->>DB: 답변 또는 실패
         alt 후속 답변 성공
-          Q->>D: 원래 질문에 답장
+          DB->>D: 원래 질문에 답장 (dbos_delivered.sqlite로 중복 방지)
         else 실패 · 2시간 타임아웃
-          Q->>FP: FORWARD (최대 3회)
+          DB->>FP: FORWARD (최대 3회, 재시도 사이 영속 대기)
         end
       else 대기열 대상 아님 · 판정 FAIL
         G-->>R: FORWARD
@@ -93,6 +97,7 @@ sequenceDiagram
 ```
 
 - 요청 의도 요약은 게이트 분류·작업 유형 호출과 합치지 않고, 로컬 답변 경로(또는 리서치 대기열 적재)에 들어갈 때만 따로 불러요. 이유는 [message-flow](message-flow.md)의 "별도 호출로 두는 이유"를 보세요.
+- 리서치 대기열의 트리거·후속 답변·타임아웃 전달은 2026-12-20부터 DBOS 워크플로로 실행돼요. relay가 재시작되면 끝난 단계(예: Gemma 4 12B IT 후속 답변 생성)는 저장된 결과를 다시 써요([architecture](architecture.md)의 "영속 백그라운드 파이프라인" 절).
 - 판정은 Perplexity Decisions API가 맡고, API를 쓸 수 없을 때만 Gemma 4 12B IT가 대신 판정해요.
 - 심층 조사 요청은 모델 단계 전에 규칙 단계에서 루틴으로 바로 FORWARD돼요(루틴 전달이 실패하면 보조 프론티어 모델 풀).
 - 오류·시간 초과·판단 애매는 FORWARD로 끝나요(fail-open).
@@ -110,7 +115,9 @@ classDiagram
     +handle_message() 신호 판정과 배치
     +_gate_then_post() gate.decide 호출과 결정별 처리
     +do_forward() 보조 프론티어 모델 풀 또는 루틴으로 전달
-    +research_queue_loop() 15초마다 대기열 틱
+    +research_queue_loop() 15초마다 항목을 찾아 DBOS에 넣음
+    +local_fallback_loop() JSONL 대체 항목을 DBOS로 옮김
+    +page_markdown_poll_loop() 페이지 변환 워크플로 넣기
   }
   class gate_py {
     <<gate.py>>
@@ -156,15 +163,27 @@ classDiagram
     <<page_markdown.py>>
     +prefetch() 상위 결과 페이지 미리 변환
     +context_block() 페이지 본문 단락
-    +start_worker() 백그라운드 변환 작업
+    +set_wake_callback() 변환 요청을 DBOS 큐로 보냄
+    +_spawn_batch() nice -n 10 별도 프로세스로 변환
     +set_busy() 답변 중 변환 멈춤
   }
   class research_queue_py {
     <<research_queue.py>>
     +enqueue() 항목 추가와 중복 연결
-    +tick() 트리거, 완료 처리, 타임아웃
+    +untriggered(), due() 트리거·완료·타임아웃 대상 조회
+    +mark_triggered(), update() 상태 기록
     +build_wake() 리서치 웨이크 내용
     +pick_ack() 확인 답글 문구 선택
+  }
+  class dbos_runtime_py {
+    <<dbos_runtime.py>>
+    +launch_dbos() 같은 asyncio 루프에서 DBOS 기동, concurrency=1 큐 등록
+    +research_trigger_workflow() 리서치 웨이크
+    +research_followup_workflow() 노트로 후속 답변 또는 전달
+    +research_timeout_workflow() 타임아웃 전달
+    +local_fallback_workflow() 코드 요청 로컬 대체
+    +page_markdown_batch_workflow() 페이지 변환 배치
+    +DeliveredStore dbos_delivered.sqlite 중복 전송 방지
   }
   class research_gate_py {
     <<research_gate.py>>
@@ -181,7 +200,13 @@ classDiagram
   }
 
   relay_py --> gate_py : gate.decide
-  relay_py --> research_queue_py : enqueue, tick
+  relay_py --> research_queue_py : enqueue, 대상 조회
+  relay_py --> dbos_runtime_py : launch, 워크플로 넣기
+  dbos_runtime_py --> research_queue_py : 대기열 상태 조회·기록
+  dbos_runtime_py --> research_gate_py : post_wake
+  dbos_runtime_py --> kb_answer_py : answer_from_note
+  dbos_runtime_py ..> page_markdown_py : 별도 프로세스 변환 실행
+  page_markdown_py ..> dbos_runtime_py : wake() 변환 요청
   relay_py --> selfmod_py : _selfmod_launch 분리 실행
   gate_py --> selfmod_py : _selfmod_check
   gate_py --> request_intent_py : _intent_hint, _intent_for_queue

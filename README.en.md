@@ -81,6 +81,7 @@ flowchart LR
 - **Answer quality and speed:** top 3 search result pages converted before answering, notes lacking the question's distinctive name are not picked, faster answers (server settings and prompt cache).
 - **Page text:** pages behind the stored search results are fetched in the background, converted to Markdown with MarkItDown and accumulated; local answers and the research jobs use those passages.
 - **Local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
+- **Durable background pipelines on DBOS:** since 2026-12-20, the research queue trigger, follow-up answer and timeout forward, the local fallback for code requests, and page text conversion run on durable queues of DBOS 3.9.0 (SQLite mode) on the same event loop as relay. If relay restarts, finished steps (for example the Gemma 4 12B IT follow-up answer generation) reuse their stored results, and a separate ledger (`dbos_delivered.sqlite`) blocks duplicate sends. Real-time receiving and the gate, direct llama.cpp calls, detached processes and the watchdog are left as they were. Details: "Durable background pipelines" in [docs/architecture.en.md](docs/architecture.en.md).
 
 ## Docs
 
