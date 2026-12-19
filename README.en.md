@@ -85,6 +85,7 @@ flowchart LR
 ## Docs
 
 - [docs/architecture.en.md](docs/architecture.en.md) — components, ports, data files
+- [docs/uml.en.md](docs/uml.en.md) — UML diagrams: sequence (message processing flow), class / module dependency, state machine (message and research-queue item)
 - [docs/message-flow.en.md](docs/message-flow.en.md) — signals, gate stages, decisions, reply-target handling, multi-server rules
 - [docs/knowledge-and-research.en.md](docs/knowledge-and-research.en.md) — knowledge notes, retrieval, research queue, follow-up answers
 - [docs/safety.en.md](docs/safety.en.md) — identity guard, output guard, secrets, rate limits, approval rules

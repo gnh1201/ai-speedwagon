@@ -27,6 +27,7 @@ tail -f relay.log
 - **복구:** 안전한 것만 문제별로 1시간에 한 번까지 해요. `watchdog.sh` 실행, heartbeat가 낡았을 때 relay만 재시작, 주인 프로세스가 없는 락 삭제, 시간 초과 + 2분을 넘긴 엔진 프로세스 종료.
 - **하지 않는 것:** 코드·설정·지침·문서 수정, 웹훅 호출, Discord 게시. 코드 수정이 필요하면 제안만 기록해요.
 - **기록:** 실행마다 `watchdog-routine.jsonl`에 한 줄을 남기고, 상태는 `watchdog-routine.state.json`에 둬요. 채팅으로 보고하지 않아요.
+- **중복 실행 방지 (2026-12-19):** 점검 스크립트 `watchdog-routine-check.py`는 시작할 때 `watchdog-routine.state.json`의 마지막 실행 시각을 보고, 그 뒤 180초가 지나지 않았으면 아무것도 하지 않고 끝나요. 이 간격은 15분 주기에 맞춘 300초였고, 주기를 10분으로 줄이면서 180초로 낮췄어요.
 
 ## 로그와 상태
 
@@ -179,6 +180,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak71 | 리서치 실행(`research-*`)에서 보조 프론티어 모델의 검색 옵션을 모두 켬: 둘째 모델에 실시간 검색을 명시하고 검색 컨텍스트 크기를 high로(실행 인자), 첫째·셋째 모델은 검색 도구가 이미 모두 켜져 있어 변경 없음 / 답변 실행은 그대로 / `tmp/research_search_test71.py`. 롤백: `pool_research_search_all`을 false로(또는 `frontier/pool.py.bak71` 복원, relay 재시작 불필요) |
 | bak72 | 심층 조사·최신 정보 요청은 루틴으로 바로 전달: 새 규칙 파일 `deep_research.py`(정규식, 모델 호출 없음), gate가 노트 답변·분류·대기열·보조 프론티어 모델을 건너뛰고 FORWARD, relay가 페이로드에 `deep_research`·주제 힌트·신호 "deep-research" 추가, 루틴 전달 실패 때만 보조 프론티어 모델로 대체 / gate 로그 행에 `deep_research` / `tmp/deep_research_test72.py` / 롤백: `deep_research_to_routine`을 false로(재시작 불필요) 또는 `gate.py.bak72`, `relay.py.bak72` 복원 후 relay 재시작 |
 | bak73 | 심층 조사 인식 넓힘: "심층 조사/심층조사/심층 리서치/딥 리서치/deep research"가 있으면 뒤 표현과 상관없이 인식, 부정이 붙으면 제외. "깊게/깊이 파 줘·파달라·파서 알려줘", "깊게 찾아 달라" 같은 요청 추가 / `deep_research.py`만 변경 / `tmp/deep_research_test72.py` 탐지 목록 확장(8개 유지) / 롤백: `deep_research.py.bak73` 복원 후 relay 재시작, 또는 `deep_research_to_routine`을 false로. 2026-12-13 12:56 KST 저장된 답변 루틴 지침에 심층 조사 웨이크(페이로드 "deep_research": true) 전용 절 추가: 노트는 출발점으로만 쓰고 웹에서 직접 조사, 한국어·영어로 새로 여러 번 검색하고 1차 출처·날짜 확인과 두 곳 이상 교차 확인, 원래 메시지에 답장 하나(5–6문장 또는 짧은 목록, 미확인 내용 표시), 오래 쓸 만한 기술 내용은 선택적으로 노트와 research-log에 기록 |
+| bak74 | 영어 메시지에는 영어로 답함: `lang.py`가 답변 언어를 정하고(모델 호출 없음), 영어 메시지는 한국어 전용인 노트·로컬 우선·리서치 대기열 답변을 건너뛰고, 잡담 답변·대기열 확인 답글·응답 불가 안내·FORWARD 답변은 영어로 나감 ([message-flow](message-flow.md)의 "답변 언어") |
 | bak76 | 소유자의 봇 수정 요청을 보조 프론티어 모델이 처리: 게이트가 소유자가 보낸 봇 수정 요청("봇/냥미네이터/게이트/릴레이 … 고쳐줘·바꿔줘")을 `selfmod.py` 러너로 넘김. 러너가 스냅샷 → 수정 → 검사·테스트 → 릴레이 재시작 → READY 확인을 하고, 실패하면 자동으로 되돌림. `gate_config.json` `selfmod_enabled`로 켜고 끔 |
 | bak77 | 봇 수정이 검사·재시작까지 통과하면 러너가 변경 내용(요청, 요약, 파일, 테스트, diff 경로)을 루틴으로 보냄(`selfmod_report_routine`). 루틴은 디스코드에 게시하지 않고 `knowledge/bot-changes.md`에 맥락을 남기고 이 문서를 갱신해 푸시함. 수정 엔진은 문서를 직접 고치지 않음. |
 | bak78 | 루틴 웹훅 비밀값을 클라우드 비밀 저장소(Key Vault)에서 읽음: `routine_webhook.secret()`이 메모리에만 1시간 캐시하고, 401·403이면 한 번 다시 읽어 재시도함. 저장소에 닿지 않으면 기존 환경 변수를 씀. |
@@ -190,6 +192,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak83 | 봇 수정 중 빠진 의존성을 루틴이 설치: 보조 프론티어 모델은 패키지를 직접 설치하지 않고 결과의 `needs_install`에 적은 뒤 `requirements.txt`(pip, 버전 고정)나 `system-packages.txt`(apt)에 추가해요. 러너가 이를 루틴 보고에 실어 보내면 루틴이 venv에는 PyPI 패키지만, 시스템에는 기본 저장소의 apt 패키지만 설치하고 relay를 재시작해요. `ensure-env.sh`는 `requirements.txt`가 바뀌면 다시 설치하고, `system-packages.txt`에서 빠진 패키지를 재설치해요. 같은 날 문서 변환 모듈(PDF·DOCX·PPTX)도 설치했어요 |
 | 2026-12-19 git 전환 | `.bakNN` 백업 방식의 버전 관리를 git으로 옮김(비공개 저장소). 예전 백업 bak0–bak83은 순서대로 git 이력의 커밋으로 옮기고, 원본 백업 파일은 저장소 밖 아카이브에 보관함. 되돌렸던 시도의 백업(bak84–bak87)은 이력에 넣지 않음. 코드에 직접 적혀 있던 웹훅 URL은 추적하지 않는 로컬 설정 파일(`.webhook_urls.json`, 권한 600)로 분리하고, 과거 이력에서도 가림. `selfmod.py`는 스냅샷 대신 git으로 기준 커밋을 기록하고, 검증을 통과한 변경을 커밋해 푸시하며, 실패하면 git으로 되돌림. 테스트는 `venv/bin/python`으로 실행함 |
 | 2026-12-19 요청 의도 분석 | 로컬 답변 경로에서 FrogNano-4B-2609가 질문자가 실제로 알고 싶은 것과 핵심 기술 문제를 한 문장으로 요약하고, Gemma 4 12B IT 노트 답변 프롬프트에 노트와 함께 `[요청 의도 분석 (참고용)]`으로 넘김(소유자 요청). 코딩·소프트웨어 질문의 초점을 잡는 참고용이고 사실은 계속 노트·검색 발췌에 근거함. 리서치 대기열 항목에는 `intent_hint`로 저장해 리서치 뒤 답변에도 전달함. 시간 초과·오류·바쁨이면 노트만으로 답함. 게이트 로그에 `intent_hint` 기록. `gate_config.json` `frognano_intent_to_gemma`로 켜고 끔. 되돌리기: git revert |
+| 2026-12-19 게이트 모델 비교 | 로컬 게이트 모델 후보 Nanbeige4.3-3B Q4_K_M과 OpenFrogNano-4B Q4_K_M을 FrogNano-4B-2609와 비교함. 둘 다 라이브 `llama-server`에서 읽히지 않았고, Nanbeige4.3-3B는 느리고 출력 품질이 떨어졌으며 OpenFrogNano-4B는 품질은 비슷하지만 문법 제약이 붙은 작업에서 3–6배 느리고 메모리를 더 씀. FrogNano-4B-2609 유지 ("로컬 게이트 모델 비교" 절) |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -207,6 +210,19 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 - **bak58:** 끼어들기로 정해진 "다시 답해봐"가 에이전트 시스템으로 넘어간 일이 있었어요. 메시지가 디스코드 답장 정보 없이 와서 질문이 "다시 답해봐" 다섯 글자뿐이었고, 노트 검색·검색어·리서치 대기열 판정이 모두 이 글자로 돌아 실패한 뒤 마지막에 "끼어들기는 항상 넘김"으로 떨어졌어요. 지금은 (1) 봇이 같은 사람의 질문에 답한 직후의 짧은 지시는 그 질문에 대한 답장으로 다루고(봇의 이전 답과 요청 줄이 맥락), (2) 끼어들기도 다른 경로와 같은 순서로 처리하다 답할 게 없으면 SKIP해요. 일부러 바뀐 기대값은 `interject_note_test50.py` 세 곳(비기술 글·검수 실패·직접 호출 처리 중: FORWARD → SKIP)이에요. 되돌리려면 `interject_unanswerable_skip`·`followup_implicit_ref`를 false로 두면 돼요.
 - **bak61:** DM에서 "대답해줘" 한마디가 오자 FrogNano-4B-2609가 그 글자로 검색어("Discord bot response mechanism 2026")를 만들고, 노트 선택도 상관없는 노트를 골랐어요. Gemma 4 12B IT는 맥락에서 의도를 맞게 읽었지만 노트가 틀려 SKIP했고, 대기열 후속 시도도 SKIP해서 결국 루틴까지 갔어요. 진짜 요청(자카르타 EE 백엔드 시험 정리표)은 이틀 전 같은 DM에 있었어요. 지금은 이런 메시지를 모양으로 가려내(짧고, 숫자·링크·기술 단어가 없고, 모든 단어가 재촉·지시·이어가기 말) 같은 사람의 아직 답하지 않은 가장 최근 요청(또는 "더 자세히/왜?"면 봇의 마지막 답의 질문)을 유효 질문으로 써요. 로그에는 원문과 함께 `effective_q`, 사유 "nudge->ctx"가 남아요. 앞선 요청이 없으면 예전 동작이에요. 되돌리려면 `nudge_ctx_resolve`를 false로 두면 돼요(재시작 불필요).
 - **bak62:** 두 리서치 루틴(신호 기반, 15분 갱신)을 지우고 같은 지침을 이 서버의 보조 프론티어 모델이 헤드리스로 실행하게 바꿨어요. 지침은 `routine-discord-2.prompt.md`(신호)와 `routine-discord-90.prompt.md`(정기)에 있고 규칙은 그대로예요(대기열 우선, 노트·INDEX.md·research-log.md·research-done.jsonl, Discord에 직접 글 안 씀). 허용 도구는 셸·파일 읽기/쓰기·검색·웹 검색/읽기로 좁혀 두었고, 실행 환경에서는 웹훅 시크릿을 빼요. 실행 기록: `runs.jsonl`(시작·끝·종료 코드·소요 시간), 전체 출력: `logs/`. 정기 실행 미리보기: `python3 run.py precheck`.
+
+### 로컬 게이트 모델 비교 (2026-12-19)
+
+FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개를 Q4_K_M으로 받아, FrogNano-4B-2609가 맡는 게이트 작업(분류 `classify`, 작업 유형·검색어 `work_type`, 요청 의도 요약 `request_intent`, 이름 호출 `name_call`)을 같은 프롬프트와 샘플로 비교했어요. 결과는 두 모델 모두 FrogNano-4B-2609보다 불리해서 **FrogNano-4B-2609를 그대로 써요.** 라이브 코드와 설정은 바꾸지 않았어요.
+
+| 모델 (Q4_K_M) | 라이브 `llama-server` 호환 | 품질 | 속도 | 메모리 (RSS) | 결론 |
+|---|---|---|---|---|---|
+| FrogNano-4B-2609 (현재) | 호환 | 기준 | `classify` 1.80초, `work_type` 2.54초, `request_intent` 3.84초, `name_call` 1.20초 (평균) | 3.91 GB | 유지 |
+| Nanbeige4.3-3B | 읽지 못함 (`unknown model architecture: 'nanbeige'`), 공식 llama.cpp b13513으로 시험 | 완료된 샘플에서 출력 품질 저하: `request_intent`는 3/3 요약 대신 시스템 지시문을 되풀이했고, 감사 인사에 엉뚱한 영어 검색어를 붙임 | 느림: `classify` 평균 9.3초 (FrogNano-4B-2609 2.2초), `work_type`은 3건 중 2건이 120초 타임아웃, `request_intent`는 모두 12초 시간 제한 초과 | 약 2.11 GB (직접 비교 제한적) | 채택 안 함 |
+| OpenFrogNano-4B | 읽지 못함 (`missing tensor 'blk.0.ssm_beta.weight'`), 공식 llama.cpp b13514로 시험 | 비슷함: `classify` 7/8 (FrogNano-4B-2609 6/8), `work_type` 6/7 대 6/7, `request_intent` 8/8 대 8/8, `name_call` 8/8 대 8/8 | 문법 제약이 붙은 게이트 작업에서 3–6배 느림: `classify` 5.24초 대 1.80초, `work_type` 9.41초 대 2.54초, `name_call` 7.70초 대 1.20초 (문법이 있으면 프롬프트 캐시를 재사용하지 못함). `request_intent` 4.18초 대 3.84초 | 5.76 GB | 채택 안 함 |
+
+- **Nanbeige4.3-3B:** 메모리 부족으로 라이브 Gemma 4 12B IT 서버가 한 번 종료됐고 워치독이 곧 다시 띄웠어요. 8개 샘플 중 앞쪽 3–4개만 끝났고, 추가 메모리 부족을 막기 위해 다시 돌리지 않았어요.
+- **OpenFrogNano-4B:** 같은 조건으로 공정하게 비교하려고 Gemma 4 12B IT 서버를 약 6분 40초 동안 잠시 내렸다가 시험이 끝나자마자 다시 올렸어요. 그동안 들어온 메시지는 없었어요.
 
 ## 게이트웨이 멈춤 진단 (bak57)
 "Shard ID None has stopped responding to the gateway"(디스코드 연결 신호를 약 60초 못 받음)는 12월 9일 이후 약 50번 있었고, 거의 모두(53번 중 49번) 같은 초에 `keepawake.log`의 "machine likely paused"(장비 일시정지) 기록과 겹쳐요. 즉 이벤트 루프를 우리 코드가 막은 게 아니라 상자 전체가 잠깐 멈춘 것이고, bak54–56 이전부터 있던 일이에요. 놓친 메시지는 6초 간격 REST 확인이 바로 이어서 처리해요("poll caught message gateway missed").

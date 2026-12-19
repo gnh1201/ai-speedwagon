@@ -2,6 +2,8 @@
 
 [한국어](architecture.md) | **English**
 
+Separate from the diagram in this document, the UML diagrams of the message processing flow, module dependencies and state transitions are in [uml.en.md](uml.en.md).
+
 ## Overview
 
 ```
@@ -19,6 +21,10 @@ discord-relay/                  # project layout (relative paths)
 ├─ research_queue.py            # research queue and follow-up answer tick
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
+├─ lang.py                      # reply-language check (English message -> English reply), no model call (bak74)
+├─ doc_attach.py                # converts document attachments with MarkItDown for the local answer path (bak81)
+├─ deep_research.py             # deep research request detection, no model call (bak72, bak73)
+├─ selfmod.py                   # runs the owner's bot-change requests: records the git base commit, commits and pushes after verification, git rollback on failure (bak76, 2026-12-19)
 ├─ prefilter.py                 # regexes for technical signals
 ├─ reply.py                     # post replies (duplicate and cooldown protection)
 ├─ code_request.py              # code-request detector (regexes, no model call) (bak66)
@@ -26,10 +32,12 @@ discord-relay/                  # project layout (relative paths)
 ├─ routine_webhook.py           # answer routine webhook POST and last-result record (secret only from the environment)
 ├─ frontier/                    # supplementary frontier model pool (bak63): pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
+├─ watchdog-routine-check.py    # check script of the watchdog routine; skips a duplicate run within 180 s of the previous one
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # hot-reloaded configuration
 ├─ knowledge/                   # knowledge notes (INDEX.md, research-log.md, per-topic .md, state.json)
 ├─ search-store/                # search store (store.sqlite3, searches.jsonl, pages/)
+├─ test_intent_hint.py          # offline unit tests for the request-intent summary (2026-12-19)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
 ├─ run-llama.sh                 # starts the FrogNano-4B-2609 server (called by the watchdog)

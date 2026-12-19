@@ -2,6 +2,8 @@
 
 **한국어** | [English](architecture.en.md)
 
+이 문서의 구조도와 별개로, 메시지 처리 흐름·모듈 의존·상태 전이를 보여 주는 UML 다이어그램은 [uml.md](uml.md)에 있어요.
+
 ## 개요
 
 ```
@@ -19,6 +21,10 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ research_queue.py            # 리서치 대기열과 후속 답변 틱
 ├─ name_call.py                 # 이름 호출 판단 (FrogNano-4B-2609 YES/NO, 실패 시 규칙)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
+├─ lang.py                      # 답변 언어 판정(영어 메시지 → 영어 답변), 모델 호출 없음 (bak74)
+├─ doc_attach.py                # 문서 첨부를 MarkItDown으로 변환해 로컬 답변 경로에 넘김 (bak81)
+├─ deep_research.py             # 심층 조사 요청 인식, 모델 호출 없음 (bak72, bak73)
+├─ selfmod.py                   # 소유자의 봇 수정 요청 실행: git 기준 커밋 기록, 검증 뒤 커밋·푸시, 실패 시 git 되돌림 (bak76, 2026-12-19)
 ├─ prefilter.py                 # 기술 신호 정규식
 ├─ reply.py                     # 답글 게시 (중복·쿨다운 방지)
 ├─ code_request.py              # 코드 요청 탐지 정규식, 모델 호출 없음 (bak66)
@@ -26,10 +32,12 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ routine_webhook.py           # 답변 루틴 웹훅 호출과 마지막 결과 기록 (비밀은 환경 변수에서만)
 ├─ frontier/                    # 보조 프론티어 모델 풀 (bak63): pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
 ├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
+├─ watchdog-routine-check.py    # 워치독 루틴의 점검 스크립트, 직전 실행 뒤 180초 안의 중복 실행은 건너뜀
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # 핫 리로드 설정
 ├─ knowledge/                   # 지식 노트 (INDEX.md, research-log.md, 주제별 .md, state.json)
 ├─ search-store/                # 검색 저장소 (store.sqlite3, searches.jsonl, pages/)
+├─ test_intent_hint.py          # 요청 의도 요약 오프라인 단위 테스트 (2026-12-19)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
 ├─ run-llama.sh                 # FrogNano-4B-2609 서버 기동 (watchdog이 호출)

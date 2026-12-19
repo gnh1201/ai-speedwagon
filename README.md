@@ -86,6 +86,7 @@ flowchart LR
 ## 문서 / Docs
 
 - [docs/architecture.md](docs/architecture.md) — 구성 요소, 포트, 데이터 파일
+- [docs/uml.md](docs/uml.md) — UML 다이어그램: 시퀀스(메시지 처리 흐름), 클래스·모듈 의존, 상태 기계(메시지·리서치 대기열 항목)
 - [docs/message-flow.md](docs/message-flow.md) — 신호, gate 단계, 결정, 답장 대상 처리, 다중 서버 규칙
 - [docs/knowledge-and-research.md](docs/knowledge-and-research.md) — 지식 노트, 검색, 리서치 대기열, 후속 답변
 - [docs/safety.md](docs/safety.md) — 정체성 가드, 출력 가드, 비밀 정보, 속도 제한, 승인 규칙

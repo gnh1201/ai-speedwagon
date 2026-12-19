@@ -1,0 +1,246 @@
+# UML diagrams
+
+[한국어](uml.md) | **English**
+
+Separate from the [architecture diagram](architecture.en.md), which shows the components and how they are laid out, this document uses UML to show how a message moves between modules (sequence), how the modules are connected (class / module dependency), and which states a message and a research-queue item go through (state machine). The diagrams are written in Mermaid, which GitHub renders, and all of them follow the current `discord-relay` code. For space, detailed branches (multi-server rules, DMs, document attachments, images and so on) are left out; the detailed rules are in [message-flow](message-flow.en.md) and [knowledge-and-research](knowledge-and-research.en.md).
+
+## 1. Sequence diagram — message processing flow
+
+The relay receives the message, FrogNano-4B-2609 decides name calls and interjections, and the gate decides in the order rules → classification → work type. When the message enters the local answer path, FrogNano-4B-2609 summarizes the request intent in a separate call, Gemma 4 12B IT writes an answer from the notes, search evidence and the intent summary, and the answer is posted if it passes the judge. If there is no note, the question goes to the research queue and is answered through the same path after research; if it can't be answered locally, it is FORWARDed to the supplementary frontier model pool or the answer routine.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant D as Discord
+  participant R as relay.py
+  participant NC as name_call.py · interject.py
+  participant G as gate.py
+  participant F as FrogNano-4B-2609
+  participant RI as request_intent.py
+  participant LF as local_first.py · kb_answer.py
+  participant M as Gemma 4 12B IT
+  participant J as Perplexity Decisions API
+  participant Q as research_queue.py
+  participant RJ as Research job (supplementary frontier model pool)
+  participant FP as Supplementary frontier model pool · answer routine
+
+  U->>D: message
+  D->>R: gateway event (on_message)
+  opt calls the bot by name without a mention, or does not address the bot
+    R->>NC: name-call · interjection decision
+    NC->>F: YES/NO or INTERJECT probability
+    F-->>NC: decision
+    NC-->>R: signal (direct · interject) or ignore
+  end
+  R->>G: gate.decide(kind, target, recent messages)
+  G->>G: stage 1 rules · stage 2 reply-target resolution · stage 3 identity guard
+  alt decided by rules
+    G-->>R: SKIP or FORWARD
+  else model stages
+    G->>F: classify (SOCIAL / TECH / HARD)
+    F-->>G: label
+    opt direct · bot-followup · interject, and not SOCIAL
+      G->>F: work_type (WORK / RESEARCH + 0–3 search queries)
+      F-->>G: work type and queries
+    end
+    alt WORK, or code request
+      G-->>R: FORWARD
+    else RESEARCH · local answer path
+      G->>RI: _intent_hint (separate call)
+      RI->>F: request-intent summary (with recent conversation context)
+      F-->>RI: intent summary
+      RI-->>G: intent_hint (none on failure)
+      G->>LF: local_first.answer or kb_answer.try_answer (with intent_hint)
+      LF->>LF: gather evidence: kb.retrieve note · search_store · page_markdown
+      LF->>M: generate answer from note · search excerpts · [request intent analysis (reference)]
+      M-->>LF: answer
+      LF->>LF: rule checks · output guard
+      LF->>J: judge intent fit and facts
+      J-->>LF: PASS / FAIL
+      LF-->>G: answer or failure reason
+      alt answer passes
+        G-->>R: LOCAL + answer
+        R->>D: post reply via reply.py
+      else no or weak note → research-queue candidate
+        G->>RI: _intent_for_queue (intent summary for the queue)
+        RI-->>G: intent_hint
+        G-->>R: QUEUE + intent_hint
+        R->>D: acknowledgement reply (not for interjections · duplicates)
+        R->>Q: enqueue (intent_hint stored in the item)
+        Q->>RJ: research wake (15-second tick, rate capped)
+        RJ->>RJ: research and write a knowledge/ note
+        RJ-->>Q: research-done.jsonl
+        Q->>LF: kb_answer.answer_from_note (with the stored intent_hint)
+        LF->>M: follow-up answer from that note · judge
+        M-->>LF: answer
+        LF-->>Q: answer or failure
+        alt follow-up answer succeeds
+          Q->>D: reply to the original question
+        else failure · 2-hour timeout
+          Q->>FP: FORWARD (up to 3 attempts)
+        end
+      else not a queue candidate · judge FAIL
+        G-->>R: FORWARD
+      end
+    end
+  end
+  opt FORWARD
+    R->>FP: do_forward: supplementary frontier model pool, answer routine if none can take it
+    FP->>D: post reply
+  end
+  D-->>U: bot's answer
+```
+
+- The request-intent summary is not merged into the gate classification or work-type calls; it is requested separately only when the message enters the local answer path (or is put on the research queue). See "Why it stays a separate call" in [message-flow](message-flow.en.md).
+- The judge is the Perplexity Decisions API; only when the API is unavailable does Gemma 4 12B IT judge instead.
+- A deep research request is FORWARDed straight to the routine at the rules stage, before the model stages (to the supplementary frontier model pool if the routine POST fails).
+- Errors, timeouts and unclear decisions end in FORWARD (fail-open).
+
+## 2. Class / module dependency diagram
+
+The core Python modules with their main functions, and the calls between modules. Dashed arrows are calls made only when needed.
+
+```mermaid
+classDiagram
+  direction LR
+  class relay_py {
+    <<relay.py>>
+    +on_message() receive gateway messages
+    +handle_message() signal decision and batching
+    +_gate_then_post() call gate.decide and act on the decision
+    +do_forward() forward to the supplementary frontier model pool or routine
+    +research_queue_loop() queue tick every 15 seconds
+  }
+  class gate_py {
+    <<gate.py>>
+    +decide() decision entry point, reply-language check
+    +deterministic() stage 1 rules
+    +model_stage() hard rules and classify
+    +classify() FrogNano-4B-2609 SOCIAL / TECH / HARD
+    +work_type() FrogNano-4B-2609 WORK / RESEARCH + queries
+    +_intent_hint() intent summary for the local answer
+    +_intent_for_queue() intent summary for the queue
+    +research_queue_check() whether QUEUE is allowed
+  }
+  class request_intent_py {
+    <<request_intent.py>>
+    +enabled() check frognano_intent_to_gemma
+    +extract() FrogNano-4B-2609 intent summary with recent conversation
+    +clean() clean the output, discard if unusable
+  }
+  class local_first_py {
+    <<local_first.py>>
+    +answer() answer from note + search results + page passages
+  }
+  class kb_answer_py {
+    <<kb_answer.py>>
+    +try_answer() note answer generation, intent check, rule checks, judge
+    +answer_from_note() follow-up answer from that note after research
+    +_decisions_judge() Perplexity Decisions API judge
+    +try_list_answer() knowledge-list answer
+  }
+  class kb_py {
+    <<kb.py>>
+    +retrieve() BM25 note retrieval
+    +retrieve_file() restrict to one note
+    +build_brief() wake brief
+  }
+  class search_store_py {
+    <<search_store.py>>
+    +search() Perplexity Search API, cache and request caps
+    +relevant() related items among stored results
+    +context_block() search evidence block
+  }
+  class page_markdown_py {
+    <<page_markdown.py>>
+    +prefetch() convert top result pages ahead of the answer
+    +context_block() page-text passages
+    +start_worker() background conversion worker
+    +set_busy() pause conversion while answering
+  }
+  class research_queue_py {
+    <<research_queue.py>>
+    +enqueue() add item and link duplicates
+    +tick() trigger, finish done items, timeouts
+    +build_wake() research wake content
+    +pick_ack() choose acknowledgement text
+  }
+  class research_gate_py {
+    <<research_gate.py>>
+    +collect() collect research signals
+    +evaluate() decide whether to wake
+    +post_wake() start the research job
+  }
+  class selfmod_py {
+    <<selfmod.py>>
+    +detect() recognize the owner's bot-change request
+    +run() record base commit and run the change
+    +git_commit_and_push() commit and push verified changes
+    +git_restore() roll back with git on failure
+  }
+
+  relay_py --> gate_py : gate.decide
+  relay_py --> research_queue_py : enqueue, tick
+  relay_py --> selfmod_py : _selfmod_launch detached
+  gate_py --> selfmod_py : _selfmod_check
+  gate_py --> request_intent_py : _intent_hint, _intent_for_queue
+  gate_py --> local_first_py : RESEARCH local-first answer
+  gate_py --> kb_answer_py : note answer
+  gate_py --> research_queue_py : acknowledgement text
+  request_intent_py --> gate_py : _chat, _llm_lock
+  local_first_py --> kb_py : retrieve
+  local_first_py --> search_store_py : search, relevant
+  local_first_py --> page_markdown_py : prefetch, context_block
+  local_first_py --> kb_answer_py : try_answer
+  kb_answer_py --> kb_py : retrieve, retrieve_file
+  kb_answer_py ..> request_intent_py : extract when intent_hint is missing
+  search_store_py ..> page_markdown_py : new result URLs to the conversion queue
+  research_queue_py --> kb_answer_py : answer_from_note callback passed by relay
+  research_queue_py --> research_gate_py : post_wake
+```
+
+- `relay.py` also calls name-call detection (`name_call.py`), interjection (`interject.py`), reply language (`lang.py`) and reply posting (`reply.py`). Only the core modules of the answer path are drawn here.
+- `selfmod.py` handles only the owner's bot-change requests: it records the base commit, commits and pushes verified changes with git, and rolls back with git on failure ([operations](operations.en.md)).
+
+## 3. State machine diagram — message and research-queue item
+
+The states one message goes through from arrival to the end. Names in parentheses are research-queue item statuses.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Received: Discord message received
+  Received --> Filtered: not a relay signal, rule SKIP
+  Received --> Classified: signal present, gate.decide
+  Classified --> Filtered: nothing to answer for an interjection not addressed to the bot
+  Classified --> LocalAnswering: RESEARCH, local answer path
+  Classified --> Escalated: WORK, code request, error or unclear decision
+  state LocalAnswering {
+    [*] --> IntentSummary
+    IntentSummary --> GroundedAnswer: intent summary, or notes only on failure
+    GroundedAnswer --> Judged: rule checks and judge
+    Judged --> [*]
+  }
+  LocalAnswering --> LocalAnswered: LOCAL, answer passes
+  LocalAnswering --> QueuedForResearch: no or weak note, QUEUE
+  LocalAnswering --> Escalated: not a queue candidate, FORWARD
+  QueuedForResearch --> Researching: included in a research wake (triggered)
+  QueuedForResearch --> Dropped: stale interjection item
+  Researching --> Researched: research-done, note written
+  Researching --> Escalated: research failed, 2-hour timeout
+  Researched --> PostResearchLocalAnswer: follow-up answer from that note
+  PostResearchLocalAnswer --> Replied: answered
+  PostResearchLocalAnswer --> Escalated: follow-up answer failed
+  PostResearchLocalAnswer --> AlreadyAnswered: bot already answered meanwhile
+  LocalAnswered --> Replied: posted via reply.py
+  Escalated --> Replied: answered by the supplementary frontier model pool or routine
+  Escalated --> ForwardFailed: retries exhausted
+  Replied --> [*]
+  Filtered --> [*]
+  Dropped --> [*]
+  AlreadyAnswered --> [*]
+  ForwardFailed --> [*]
+```
+
+- For the state transitions of research-queue items alone (duplicates `dup_of`, `forward_failed` and so on), see the queue lifecycle diagram in [knowledge-and-research](knowledge-and-research.en.md).
+- An acknowledgement reply may be posted first when an item is queued, but an acknowledgement does not count as an answer.

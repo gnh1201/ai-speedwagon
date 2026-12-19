@@ -1,0 +1,246 @@
+# UML diagrams / UML 다이어그램
+
+**한국어** | [English](uml.en.md)
+
+이 문서는 구성 요소와 배치를 보여 주는 [구조도](architecture.md)와 별개로, 메시지가 모듈 사이를 어떻게 오가는지(시퀀스), 모듈끼리 어떻게 이어지는지(클래스·모듈 의존), 메시지와 리서치 대기열 항목이 어떤 상태를 거치는지(상태 기계)를 UML로 보여 줘요. 다이어그램은 GitHub에서 그려지는 Mermaid로 적었고, 모두 현재 `discord-relay` 코드를 기준으로 해요. 지면을 위해 세부 분기(다중 서버 규칙, DM, 문서 첨부, 이미지 등)는 줄였고, 자세한 규칙은 [message-flow](message-flow.md)와 [knowledge-and-research](knowledge-and-research.md)에 있어요.
+
+## 1. 시퀀스 다이어그램 — 메시지 처리 흐름
+
+relay가 메시지를 받고, 이름 호출·끼어들기를 FrogNano-4B-2609가 판단한 뒤, gate가 규칙 → 분류 → 작업 유형 순서로 판단해요. 로컬 답변 경로에 들어가면 FrogNano-4B-2609가 요청 의도를 별도 호출로 요약하고, Gemma 4 12B IT가 노트·검색 근거와 의도 요약으로 답을 쓰며, 판정을 통과하면 게시해요. 노트가 없으면 리서치 대기열에 들어가 리서치 뒤 같은 경로로 답하고, 로컬로 답할 수 없으면 FORWARD로 보조 프론티어 모델 풀이나 답변 루틴에 넘겨요.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as 사용자
+  participant D as Discord
+  participant R as relay.py
+  participant NC as name_call.py · interject.py
+  participant G as gate.py
+  participant F as FrogNano-4B-2609
+  participant RI as request_intent.py
+  participant LF as local_first.py · kb_answer.py
+  participant M as Gemma 4 12B IT
+  participant J as Perplexity Decisions API
+  participant Q as research_queue.py
+  participant RJ as 리서치 작업 (보조 프론티어 모델 풀)
+  participant FP as 보조 프론티어 모델 풀 · 답변 루틴
+
+  U->>D: 메시지
+  D->>R: 게이트웨이 이벤트 (on_message)
+  opt 멘션 없이 이름으로 부르거나 봇을 부르지 않은 메시지
+    R->>NC: 이름 호출 · 끼어들기 판단
+    NC->>F: YES/NO 또는 INTERJECT 확률
+    F-->>NC: 판단 결과
+    NC-->>R: 신호 (direct · interject) 또는 무시
+  end
+  R->>G: gate.decide(kind, 대상, 최근 대화)
+  G->>G: 1단계 규칙 · 2단계 답장 대상 해석 · 3단계 정체성 가드
+  alt 규칙으로 결정됨
+    G-->>R: SKIP 또는 FORWARD
+  else 모델 단계
+    G->>F: classify (SOCIAL / TECH / HARD)
+    F-->>G: 라벨
+    opt 직접 호출 · bot-followup · 끼어들기이고 SOCIAL이 아님
+      G->>F: work_type (WORK / RESEARCH + 검색어 0–3개)
+      F-->>G: 작업 유형과 검색어
+    end
+    alt WORK 또는 코드 요청
+      G-->>R: FORWARD
+    else RESEARCH · 로컬 답변 경로
+      G->>RI: _intent_hint (별도 호출)
+      RI->>F: 요청 의도 요약 (최근 대화 맥락 포함)
+      F-->>RI: 의도 요약
+      RI-->>G: intent_hint (실패 시 없음)
+      G->>LF: local_first.answer 또는 kb_answer.try_answer (intent_hint 포함)
+      LF->>LF: kb.retrieve 노트 · search_store · page_markdown 근거 모으기
+      LF->>M: 노트 · 검색 발췌 · [요청 의도 분석 (참고용)]로 답변 생성
+      M-->>LF: 답변
+      LF->>LF: 규칙 검사 · 출력 가드
+      LF->>J: 의도 적합성과 사실 판정
+      J-->>LF: PASS / FAIL
+      LF-->>G: 답변 또는 실패 이유
+      alt 답변 통과
+        G-->>R: LOCAL + 답변
+        R->>D: reply.py로 답글 게시
+      else 노트 없음 · 약함 → 리서치 대기열 대상
+        G->>RI: _intent_for_queue (대기열용 의도 요약)
+        RI-->>G: intent_hint
+        G-->>R: QUEUE + intent_hint
+        R->>D: 확인 답글 (끼어들기 · 중복 제외)
+        R->>Q: enqueue (항목에 intent_hint 저장)
+        Q->>RJ: 리서치 웨이크 (15초 틱, 횟수 제한)
+        RJ->>RJ: 조사 후 knowledge/ 노트 작성
+        RJ-->>Q: research-done.jsonl
+        Q->>LF: kb_answer.answer_from_note (저장된 intent_hint 포함)
+        LF->>M: 그 노트로 후속 답변 생성 · 판정
+        M-->>LF: 답변
+        LF-->>Q: 답변 또는 실패
+        alt 후속 답변 성공
+          Q->>D: 원래 질문에 답장
+        else 실패 · 2시간 타임아웃
+          Q->>FP: FORWARD (최대 3회)
+        end
+      else 대기열 대상 아님 · 판정 FAIL
+        G-->>R: FORWARD
+      end
+    end
+  end
+  opt FORWARD
+    R->>FP: do_forward: 보조 프론티어 모델 풀, 못 맡으면 답변 루틴
+    FP->>D: 답글 게시
+  end
+  D-->>U: 봇의 답
+```
+
+- 요청 의도 요약은 게이트 분류·작업 유형 호출과 합치지 않고, 로컬 답변 경로(또는 리서치 대기열 적재)에 들어갈 때만 따로 불러요. 이유는 [message-flow](message-flow.md)의 "별도 호출로 두는 이유"를 보세요.
+- 판정은 Perplexity Decisions API가 맡고, API를 쓸 수 없을 때만 Gemma 4 12B IT가 대신 판정해요.
+- 심층 조사 요청은 모델 단계 전에 규칙 단계에서 루틴으로 바로 FORWARD돼요(루틴 전달이 실패하면 보조 프론티어 모델 풀).
+- 오류·시간 초과·판단 애매는 FORWARD로 끝나요(fail-open).
+
+## 2. 클래스·모듈 의존 다이어그램
+
+핵심 파이썬 모듈과 주요 함수, 모듈 사이의 호출 관계예요. 점선은 필요할 때만 부르는 관계예요.
+
+```mermaid
+classDiagram
+  direction LR
+  class relay_py {
+    <<relay.py>>
+    +on_message() 게이트웨이 메시지 수신
+    +handle_message() 신호 판정과 배치
+    +_gate_then_post() gate.decide 호출과 결정별 처리
+    +do_forward() 보조 프론티어 모델 풀 또는 루틴으로 전달
+    +research_queue_loop() 15초마다 대기열 틱
+  }
+  class gate_py {
+    <<gate.py>>
+    +decide() 결정 진입점, 답변 언어 판정
+    +deterministic() 1단계 규칙
+    +model_stage() 하드 규칙과 classify
+    +classify() FrogNano-4B-2609 SOCIAL / TECH / HARD
+    +work_type() FrogNano-4B-2609 WORK / RESEARCH + 검색어
+    +_intent_hint() 로컬 답변용 의도 요약
+    +_intent_for_queue() 대기열용 의도 요약
+    +research_queue_check() QUEUE 가능 여부
+  }
+  class request_intent_py {
+    <<request_intent.py>>
+    +enabled() frognano_intent_to_gemma 확인
+    +extract() FrogNano-4B-2609 의도 요약과 최근 대화
+    +clean() 출력 정리, 쓸 수 없으면 버림
+  }
+  class local_first_py {
+    <<local_first.py>>
+    +answer() 노트 + 검색 결과 + 페이지 구절로 답변
+  }
+  class kb_answer_py {
+    <<kb_answer.py>>
+    +try_answer() 노트 답변 생성, 의도 확인, 규칙 검사, 판정
+    +answer_from_note() 리서치 뒤 그 노트로 후속 답변
+    +_decisions_judge() Perplexity Decisions API 판정
+    +try_list_answer() 지식 목록 답변
+  }
+  class kb_py {
+    <<kb.py>>
+    +retrieve() BM25 노트 검색
+    +retrieve_file() 노트 하나로 범위 제한
+    +build_brief() 웨이크 브리프
+  }
+  class search_store_py {
+    <<search_store.py>>
+    +search() Perplexity Search API, 캐시와 요청 한도
+    +relevant() 쌓인 결과에서 관련 항목
+    +context_block() 검색 근거 블록
+  }
+  class page_markdown_py {
+    <<page_markdown.py>>
+    +prefetch() 상위 결과 페이지 미리 변환
+    +context_block() 페이지 본문 단락
+    +start_worker() 백그라운드 변환 작업
+    +set_busy() 답변 중 변환 멈춤
+  }
+  class research_queue_py {
+    <<research_queue.py>>
+    +enqueue() 항목 추가와 중복 연결
+    +tick() 트리거, 완료 처리, 타임아웃
+    +build_wake() 리서치 웨이크 내용
+    +pick_ack() 확인 답글 문구 선택
+  }
+  class research_gate_py {
+    <<research_gate.py>>
+    +collect() 리서치 신호 수집
+    +evaluate() 웨이크 여부 판단
+    +post_wake() 리서치 작업 실행
+  }
+  class selfmod_py {
+    <<selfmod.py>>
+    +detect() 소유자의 봇 수정 요청 인식
+    +run() 기준 커밋 기록과 수정 실행
+    +git_commit_and_push() 검증 통과 변경 커밋·푸시
+    +git_restore() 실패 시 git으로 되돌림
+  }
+
+  relay_py --> gate_py : gate.decide
+  relay_py --> research_queue_py : enqueue, tick
+  relay_py --> selfmod_py : _selfmod_launch 분리 실행
+  gate_py --> selfmod_py : _selfmod_check
+  gate_py --> request_intent_py : _intent_hint, _intent_for_queue
+  gate_py --> local_first_py : RESEARCH 로컬 우선 답변
+  gate_py --> kb_answer_py : 노트 답변
+  gate_py --> research_queue_py : 확인 답글 문구
+  request_intent_py --> gate_py : _chat, _llm_lock
+  local_first_py --> kb_py : retrieve
+  local_first_py --> search_store_py : search, relevant
+  local_first_py --> page_markdown_py : prefetch, context_block
+  local_first_py --> kb_answer_py : try_answer
+  kb_answer_py --> kb_py : retrieve, retrieve_file
+  kb_answer_py ..> request_intent_py : intent_hint가 없을 때 extract
+  search_store_py ..> page_markdown_py : 새 결과 URL을 변환 대기열로
+  research_queue_py --> kb_answer_py : relay가 넘긴 answer_from_note 콜백
+  research_queue_py --> research_gate_py : post_wake
+```
+
+- `relay.py`는 이름 호출(`name_call.py`), 끼어들기(`interject.py`), 답변 언어(`lang.py`), 답글 게시(`reply.py`)도 불러요. 여기서는 답변 경로의 핵심 모듈만 그렸어요.
+- `selfmod.py`는 소유자의 봇 수정 요청만 처리하고, 기준 커밋을 기록한 뒤 검증을 통과한 변경을 git으로 커밋·푸시하며 실패하면 git으로 되돌려요([operations](operations.md)).
+
+## 3. 상태 기계 다이어그램 — 메시지와 리서치 대기열 항목
+
+메시지 한 건이 들어온 뒤 끝나기까지의 상태예요. 괄호 안 이름은 리서치 대기열 항목의 상태 이름이에요.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Received: Discord 메시지 수신
+  Received --> Filtered: relay 신호가 아님, 규칙 SKIP
+  Received --> Classified: 신호 있음, gate.decide
+  Classified --> Filtered: 봇을 부르지 않은 끼어들기에 답할 것 없음
+  Classified --> LocalAnswering: RESEARCH, 로컬 답변 경로
+  Classified --> Escalated: WORK, 코드 요청, 오류·판단 애매
+  state LocalAnswering {
+    [*] --> IntentSummary
+    IntentSummary --> GroundedAnswer: 의도 요약 또는 실패 시 노트만
+    GroundedAnswer --> Judged: 규칙 검사와 판정
+    Judged --> [*]
+  }
+  LocalAnswering --> LocalAnswered: LOCAL, 답변 통과
+  LocalAnswering --> QueuedForResearch: 노트 없음·약함, QUEUE
+  LocalAnswering --> Escalated: 대기열 대상 아님, FORWARD
+  QueuedForResearch --> Researching: 리서치 웨이크에 포함 (triggered)
+  QueuedForResearch --> Dropped: 오래된 끼어들기 항목
+  Researching --> Researched: research-done, 노트 작성
+  Researching --> Escalated: 리서치 실패, 2시간 타임아웃
+  Researched --> PostResearchLocalAnswer: 그 노트로 후속 답변
+  PostResearchLocalAnswer --> Replied: answered
+  PostResearchLocalAnswer --> Escalated: 후속 답변 실패
+  PostResearchLocalAnswer --> AlreadyAnswered: 그 사이 봇이 이미 답함
+  LocalAnswered --> Replied: reply.py 게시
+  Escalated --> Replied: 보조 프론티어 모델 풀 또는 루틴이 답함
+  Escalated --> ForwardFailed: 재시도 소진
+  Replied --> [*]
+  Filtered --> [*]
+  Dropped --> [*]
+  AlreadyAnswered --> [*]
+  ForwardFailed --> [*]
+```
+
+- 리서치 대기열 항목만의 상태 전이(중복 `dup_of`, `forward_failed` 등)는 [knowledge-and-research](knowledge-and-research.md)의 대기열 생명주기 그림을 보세요.
+- QUEUE로 넣을 때 확인 답글이 먼저 달릴 수 있지만, 확인 답글은 답으로 세지 않아요.

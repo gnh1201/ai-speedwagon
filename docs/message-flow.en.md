@@ -235,6 +235,13 @@ Gate errors, model errors and model server downtime all result in **FORWARD**. T
 - **Reply path:** LOCAL is posted by relay itself with `reply.py --direct` to the DM channel id. FORWARD goes to the supplementary frontier model pool (or the routine if the pool cannot take it) (`dm: true`, `source: "dm"`, `channel_type: "dm"`, `guild_id: null`, `channel_id` = the DM channel, `dm_user`, and the way to reply in `direct_reason`), and that side answers in the DM with the same `reply.py --direct`. A channel webhook cannot post in a DM, so none is used.
 - **Limits:** per user 6 per 10 minutes (`dm_rate_per_user_per_10min`) and 20 per hour (`dm_rate_per_user_per_hour`), 60 per hour overall (`dm_rate_global_per_hour`). Over the limit, DMs are dropped silently.
 
+## Reply language (bak74)
+
+- `reply_lang()` in `lang.py` decides the reply language (Korean or English) without a model call. It looks at the message itself (Korean if it has Hangul, English if it is Latin-only with English words), and an explicit request such as "영어로 답해줘" / "in English please" wins. A Korean request like "대신 답해줘" that replies to an English message answers in English, and a message that is only a mention or emoji follows the language of the message it replies to. The default is Korean.
+- English messages (`cur_lang()` is `en`) skip the Korean-only note answer, local-first answer and research queue (including link-first research) and the Korean local reply generation, and are handled by a greeting/banter reply (`try_banter`, with English instructions, rule checks and judge) or FORWARD.
+- Research-queue acknowledgement replies are picked from the English texts (`lang.ACKS_EN`), and English acknowledgements are recognized as acknowledgements too. The unavailable notice (`usage_notice.py`) also goes out in English for English messages.
+- On FORWARD, relay puts `reply_language` in the payload, and for English a line asking for an English reply is added at the front of the supplementary frontier model prompt.
+
 ## Supplementary frontier model pool (bak63, bak65)
 - **Three supplementary frontier models:** there are now three supplementary frontier models running headless on this server (two in bak63, the third added in bak65). `frontier/pool.py` gives each job to whichever has headroom at that moment.
 - **What they do:** research (signal and queue wakes, the 45-minute refresh) and FORWARD work (tasks that need tools, repo-change PRs, questions the local models could not answer, and research-queue follow-up forwards).
