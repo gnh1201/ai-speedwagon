@@ -10,6 +10,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ gate.py                      # decide(): rules + FrogNano-4B-2609 + Gemma 4 12B IT decisions
 ├─ kb.py / kb_answer.py         # note retrieval (BM25 + distinctive-name rule) / note-based answer generation, rule checks and judge
 ├─ local_first.py               # local-first answers: note + Perplexity Search API results + page passages -> kb_answer
+├─ request_intent.py            # one-sentence request-intent summary (FrogNano-4B-2609) -> reference in the note-answer prompt (2026-12-19)
 ├─ search_store.py              # Perplexity Search API client, accumulated search store, query cache and request caps
 ├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background worker, top-3 prefetch
 ├─ loop_watch.py                # event-loop / process stall logging (bak57)

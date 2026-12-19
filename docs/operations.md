@@ -33,7 +33,7 @@ tail -f relay.log
 | 파일 | 내용 |
 |---|---|
 | `relay.log` (순환), `relay.stdout`, `watchdog.log` | 프로세스 로그. 서버 식별자와 이름이 줄에 찍혀요. `loop-lag`·`process-pause` 경고(bak57)도 여기에 남아요 |
-| `gate-log.jsonl` | 판단 한 건당 한 줄: kind, 결정, 이유, 라벨, `work_type`(라벨·출처·시간·검색어), `notes`(파일·점수·의도·judge), `local_first`(검색, 결과 수, 페이지 미리 처리, `gen_s`·`judge_s`·`judge_mode`), `reply_ref`, `effective_text`, 서버. `judge_mode`는 `decisions` 또는 `gemma-fallback:<이유>`예요 |
+| `gate-log.jsonl` | 판단 한 건당 한 줄: kind, 결정, 이유, 라벨, `work_type`(라벨·출처·시간·검색어), `notes`(파일·점수·의도·judge), `local_first`(검색, 결과 수, 페이지 미리 처리, `gen_s`·`judge_s`·`judge_mode`), `reply_ref`, `effective_text`, `intent_hint`(FrogNano-4B-2609의 요청 의도 요약과 걸린 시간, 또는 실패 이유), 서버. `judge_mode`는 `decisions` 또는 `gemma-fallback:<이유>`예요 |
 | `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered 등 |
 | `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단(모델 실패 시 RULE_YES/RULE_NO), 브리프 기록 |
 | `interject-log.jsonl` | 끼어들기 판단 한 건당 한 줄: P(INTERJECT), 결정, 규칙이었다면의 결정, 대체 이유, 지연 |
@@ -128,6 +128,7 @@ tail -f relay.log
 | `pool_research_search_all` | 리서치 실행에서 보조 프론티어 모델의 검색 옵션을 모두 켜기(false면 예전 동작, bak71) |
 | `deep_research_to_routine`, `deep_research_context_window_s` | 심층 조사·최신 정보 요청을 루틴으로 바로 보내기(false면 예전 동작, bak72) / 주제 힌트에 쓸 앞선 메시지의 시간 범위(900초) |
 | `forward_backend`, `pool_engines`, `pool_*` | FORWARD를 풀 대신 곧바로 루틴 웹훅으로(`routine`) / 풀에서 모델 하나 빼기 / 선택·대기·시간 제한 값(아래 보조 프론티어 모델 풀 절) |
+| `frognano_intent_to_gemma`, `frognano_intent_timeout_s`, `frognano_intent_max_tokens`, `frognano_intent_lock_s` | 로컬 답변 전에 FrogNano-4B-2609가 요청 의도를 한 문장으로 요약해 Gemma 4 12B IT에 노트와 함께 참고로 넘기기(기본 켜짐, false면 노트만) / 시간 제한(12초) / 최대 토큰(40) / FrogNano-4B-2609 잠금 대기(3초). 실패하면 노트만으로 답해요 (2026-12-19) |
 | `research_queue_post_ack`, `research_queue_ack_interject`, `research_queue_ack_texts`, `research_scheduled_interval_s` | 대기열 확인 답글 켜기·끄기 / 끼어들기에도 확인 답글(기본 false) / 확인 답글 문구 14개 목록 / 정기 리서치 간격(초, 2700, 매 회 다시 읽음) |
 
 Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료해요. 그 사이 노트 답변·잡담 답변은 FORWARD로 가요.
@@ -188,6 +189,7 @@ Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료�
 | bak82 | 문서 질문도 리서치 대기열을 거침(소유자 봇 수정 요청, selfmod 20261214-130806): bak81에서는 로컬로 답하지 못한 문서 질문이 리서치 대기열을 건너뛰고 바로 루틴으로 넘어갔음. 이제 `gate.py`의 `doc_queue_plan()`이 첨부 URL을 링크 리서치처럼 리서치 대기열에 넣고, 노트가 생기면 Gemma 4 12B IT가 로컬로 답하며, 안 되면 예전처럼 루틴으로 넘김. 작업 요청, 봇 자신에 대한 질문, 영어 메시지, 대기열 꺼짐·가득 참, 로컬 답변 횟수 제한은 그대로 루틴행. `gate_config.json` `doc_research_queue`로 켜고 끔. 되돌리기: `*.bak82` 복원 |
 | bak83 | 봇 수정 중 빠진 의존성을 루틴이 설치: 보조 프론티어 모델은 패키지를 직접 설치하지 않고 결과의 `needs_install`에 적은 뒤 `requirements.txt`(pip, 버전 고정)나 `system-packages.txt`(apt)에 추가해요. 러너가 이를 루틴 보고에 실어 보내면 루틴이 venv에는 PyPI 패키지만, 시스템에는 기본 저장소의 apt 패키지만 설치하고 relay를 재시작해요. `ensure-env.sh`는 `requirements.txt`가 바뀌면 다시 설치하고, `system-packages.txt`에서 빠진 패키지를 재설치해요. 같은 날 문서 변환 모듈(PDF·DOCX·PPTX)도 설치했어요 |
 | 2026-12-19 git 전환 | `.bakNN` 백업 방식의 버전 관리를 git으로 옮김(비공개 저장소). 예전 백업 bak0–bak83은 순서대로 git 이력의 커밋으로 옮기고, 원본 백업 파일은 저장소 밖 아카이브에 보관함. 되돌렸던 시도의 백업(bak84–bak87)은 이력에 넣지 않음. 코드에 직접 적혀 있던 웹훅 URL은 추적하지 않는 로컬 설정 파일(`.webhook_urls.json`, 권한 600)로 분리하고, 과거 이력에서도 가림. `selfmod.py`는 스냅샷 대신 git으로 기준 커밋을 기록하고, 검증을 통과한 변경을 커밋해 푸시하며, 실패하면 git으로 되돌림. 테스트는 `venv/bin/python`으로 실행함 |
+| 2026-12-19 요청 의도 분석 | 로컬 답변 경로에서 FrogNano-4B-2609가 질문자가 실제로 알고 싶은 것과 핵심 기술 문제를 한 문장으로 요약하고, Gemma 4 12B IT 노트 답변 프롬프트에 노트와 함께 `[요청 의도 분석 (참고용)]`으로 넘김(소유자 요청). 코딩·소프트웨어 질문의 초점을 잡는 참고용이고 사실은 계속 노트·검색 발췌에 근거함. 리서치 대기열 항목에는 `intent_hint`로 저장해 리서치 뒤 답변에도 전달함. 시간 초과·오류·바쁨이면 노트만으로 답함. 게이트 로그에 `intent_hint` 기록. `gate_config.json` `frognano_intent_to_gemma`로 켜고 끔. 되돌리기: git revert |
 
 ### 최근 변경 설명 (bak45–bak53)
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.

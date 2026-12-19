@@ -10,6 +10,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ gate.py                      # decide(): 규칙 + FrogNano-4B-2609 + Gemma 4 12B IT 판단
 ├─ kb.py / kb_answer.py         # 노트 검색(BM25 + 고유 이름 규칙) / 노트 기반 답변 생성·규칙 검사·판정
 ├─ local_first.py               # 로컬 우선 답변: 노트 + Perplexity Search API 결과 + 페이지 구절 → kb_answer
+├─ request_intent.py            # 요청 의도 한 문장 요약 (FrogNano-4B-2609) → 노트 답변 프롬프트 참고 (2026-12-19)
 ├─ search_store.py              # Perplexity Search API 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
 ├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 작업, 상위 3개 미리 처리
 ├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록 (bak57)
