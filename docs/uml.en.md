@@ -2,7 +2,7 @@
 
 [한국어](uml.md) | **English**
 
-Separate from the [architecture diagram](architecture.en.md), which shows the components and how they are laid out, this document uses UML to show how a message moves between modules (sequence), how the modules are connected (class / module dependency), and which states a message and a research-queue item go through (state machine). The diagrams are written in Mermaid, which GitHub renders, and all of them follow the current `discord-relay` code. For space, detailed branches (multi-server rules, DMs, document attachments, images and so on) are left out; the detailed rules are in [message-flow](message-flow.en.md) and [knowledge-and-research](knowledge-and-research.en.md).
+Separate from the [architecture diagram](architecture.en.md), which shows the components and how they are laid out, this document uses UML to show how a message moves between modules (sequence), how the modules are connected (class / module dependency), and which states a message and a research-queue item go through (state machine). The diagrams are written in Mermaid, which GitHub renders, and all of them follow the current `discord-relay` code. For space, detailed branches (multi-server rules, DMs, document attachments, images, audio and video and so on) are left out; the detailed rules are in [message-flow](message-flow.en.md) and [knowledge-and-research](knowledge-and-research.en.md).
 
 ## 1. Sequence diagram — message processing flow
 

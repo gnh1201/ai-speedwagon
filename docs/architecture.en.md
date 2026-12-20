@@ -25,8 +25,9 @@ discord-relay/                  # project layout (relative paths)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ lang.py                      # reply-language check (English message -> English reply), no model call
 ├─ doc_attach.py                # converts document attachments with MarkItDown for the local answer path
-├─ image_local.py               # answers image attachments with the local Gemma 4 12B IT first, frontier side on failure (2026-12-20)
-├─ audio_local.py               # answers audio attachments and voice messages with the local Gemma 4 12B IT first, frontier side on failure (2026-12-20)
+├─ media_local.py               # answers image, audio and video attachments with one multimodal call to the local Gemma 4 12B IT first, frontier side on failure (2026-12-20)
+├─ image_local.py               # thin compatibility shim that re-exports from media_local.py
+├─ audio_local.py               # thin compatibility shim that re-exports from media_local.py
 ├─ deep_research.py             # deep research request detection, no model call
 ├─ selfmod.py                   # runs the owner's bot-change requests: records the git base commit, commits and pushes after verification, git rollback on failure (2026-12-19)
 ├─ prefilter.py                 # regexes for technical signals
@@ -58,7 +59,7 @@ local-llm/
 A discord.py gateway client (intents: guilds, guild_messages, message_content, dm_messages).
 - Detects the **signals** of every message and collects ordinary conversation into per-channel **batches** (whichever comes first: 45 s of quiet, or 20 s when the batch has technical signals; 15 messages; 4 minutes).
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
-- Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). For a direct call or follow-up the local Gemma 4 12B IT looks at these images and answers first; only when that fails do the supplementary frontier models open the images at these paths themselves. Audio attachments (including voice messages) are not downloaded in advance; the local audio path (`audio_local.py`) fetches them from the CDN when needed and converts them to 16 kHz mono WAV with `ffmpeg`.
+- Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). Image, audio (including voice messages) and video attachments on a live message addressed to the bot (`direct` / `bot-followup`), or on the referenced message of a reply or mention-only reply, are first sent by `media_local.py` in one multimodal call to the local Gemma 4 12B IT; on failure it returns `(None, info)` and `gate.py` falls back to the frontier side, where the supplementary frontier models open the downloaded image paths themselves. Audio is transcoded to 16 kHz mono WAV with `ffmpeg`; video is probed with `ffprobe`, then `ffmpeg` samples representative frames (≤ 768 px, 1–4 frames) and, when needed, extracts the audio track.
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
 - DBOS start: `main()` calls `DBOS.launch()` on the same asyncio loop to start the durable background queues (see "Durable background pipelines" below).
 - Background loops: research signal loop, research queue loop (every 15 s it looks for pending, completed and timed-out items and enqueues DBOS workflows), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, every 5 s it moves rows from `frontier/local-fallback-queue.jsonl` into the DBOS queue), page conversion poll loop (`page_markdown_poll_loop`, enqueues the DBOS page conversion workflow).
@@ -72,7 +73,7 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 | Server | Port | Model | Purpose |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | Fast decisions. Output constrained by a grammar, thinking mode off |
-| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, greeting / small-talk / knowledge-list replies and their reviews, fallback judge for note and search answers. Lowered priority with `nice` |
+| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | Answer writing, intent check, greeting / small-talk / knowledge-list replies and their reviews, fallback judge for note and search answers, local understanding of image, audio and video attachments. Started with `--mmproj`, vision and audio enabled. Lowered priority with `nice` |
 
 - Both bind to localhost only. Context 4096, `--parallel 1`, `--ctx-checkpoints 2` and a bounded prompt cache (`--cache-ram`: FrogNano-4B-2609 640 MB, Gemma 4 12B IT 256 MB). With the default (an 8 GB cache) FrogNano-4B-2609 once grew to 12 GB and was killed for lack of memory.
 - Threads: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. The generation threads (`-t`) are 4 + 4 so their total stays within the 8 cores. Before (`-t 8` and `-t 4 -tb 6`), the two took CPU from each other when they ran at the same time, and FrogNano-4B-2609's generation speed dropped to about 3.4 tokens per second (now about 12). Prompt processing (`-tb`) of Gemma 4 12B IT uses all 8 cores: a about 1100-token prompt went from 25 to 47 tokens/s, while FrogNano-4B-2609 running at the same time went from about 90 to 77 tokens/s. Generating the answer itself runs at about 4 tokens/s on the CPU and is the largest time cost.
@@ -140,7 +141,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 - `reply.py` — posts replies. It skips if the message was already answered (duplicate) or if, without `--direct`, it posted in the same channel within the last 120 seconds. Only user mentions are allowed; `@everyone`, `@here` and role mentions are blocked. The author of the replied-to message is not notified.
 - `history.py` — fetches recent channel messages (including attachments).
 - `typing_indicator.py` — shows the "typing" indicator while processing.
-- `typing_loop.py` — while local models process a direct call or a bot-followup message, the relay itself refreshes the "typing" indicator about every 8 seconds. It is reference counted per channel, so it stops only when every message being processed in that channel is done, and when the message is forwarded the existing `typing_indicator.py` takes over.
+- `typing_loop.py` — while local models process a direct call or a bot-followup message, and while `media_local.py` handles image, audio or video attachments locally, the relay itself refreshes the "typing" indicator about every 8 seconds. It is reference counted per channel, so it stops only when every message being processed in that channel is done, and when the message is forwarded the existing `typing_indicator.py` takes over.
 - `usage_notice.py` — for direct calls that the answer routine couldn't respond to for more than 15 minutes, it only says "지금은 응답할 수 없는 상태예요." ("I can't respond right now.") (no model involved). Messages that gate skipped on purpose are excluded.
 - `repo_scope.py` — checks whether the requested repo is one the operator maintains (and is not archived).
 - `coauthor.py` — builds the trailer that records the requester as a co-author on PR commits.
