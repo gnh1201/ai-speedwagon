@@ -46,6 +46,7 @@ flowchart LR
   H[45-minute research refresh job] --> RR
   RR --> K[(knowledge/ notes)]
   K --> G
+  K <--> O[(Cloudflare R2<br/>object storage)]
   RR -->|research-done| R
   R -->|follow-up answer from notes| P
   F[FrogNano-4B-2609 :8091] <--> G
@@ -83,6 +84,7 @@ flowchart LR
 - **Local first:** the routine answers only work requests; Gemma 4 12B IT answers the rest from notes + Perplexity Search API results (accumulated store).
 - **Durable background pipelines on DBOS:** since 2026-12-20, the research queue trigger, follow-up answer and timeout forward, the local fallback for code requests, and page text conversion run on durable queues of DBOS 3.9.0 (SQLite mode) on the same event loop as relay. If relay restarts, finished steps (for example the Gemma 4 12B IT follow-up answer generation) reuse their stored results, and a separate ledger (`dbos_delivered.sqlite`) blocks duplicate sends. Real-time receiving and the gate, direct llama.cpp calls, detached processes and the watchdog are left as they were. Details: "Durable background pipelines" in [docs/architecture.en.md](docs/architecture.en.md).
 - **Config schema on msgspec:** since 2026-12-20, `gate_config.json` is validated when it is read by a msgspec 0.23.0 struct (`schemas.py`). If it has a key typo, a wrong type or malformed JSON, the error is logged and the last-known-good config is kept. The same module also validates DBOS workflow payloads and JSONL queue records. Details: "Config and payload schema validation" in [docs/architecture.en.md](docs/architecture.en.md).
+- **Research notes sync with object storage:** local `knowledge/` stays the fast on-disk cache for BM25 retrieval, and `r2_notes.py` keeps those notes in sync with the `knowledge/` prefix of an S3-compatible object store (Cloudflare R2). On startup, relay pulls in the background without waiting for gateway readiness; a research job pulls before it runs and pushes after it finishes. If the store is unreachable, relay, retrieval and research keep going. Details: "Object storage sync" in [docs/knowledge-and-research.en.md](docs/knowledge-and-research.en.md).
 
 ## Docs
 

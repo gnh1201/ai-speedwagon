@@ -21,6 +21,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ research_queue.py            # research queue file (research-queue.jsonl) and status handling
 ├─ dbos_runtime.py              # DBOS 3.9.0 (SQLite) durable queues and workflows: research queue, local fallback, page conversion (2026-12-20)
 ├─ schemas.py                   # msgspec 0.23.0 schema validation: gate_config.json, DBOS payloads, JSONL queue records (2026-12-20)
+├─ r2_notes.py                  # syncs knowledge/ notes with S3-compatible object storage (Cloudflare R2) (2026-12-20)
 ├─ name_call.py                 # name-call detection (FrogNano-4B-2609 YES/NO, rules on failure)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ lang.py                      # reply-language check (English message -> English reply), no model call
@@ -45,6 +46,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ test_intent_hint.py          # offline unit tests for the request-intent summary (2026-12-19)
 ├─ test_dbos_runtime.py         # offline tests for the DBOS durable pipelines (2026-12-20)
 ├─ test_schemas.py              # offline tests for the msgspec schema validation (2026-12-20)
+├─ test_r2_notes.py             # offline unit tests for object-storage note sync (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS state, duplicate-send ledger (runtime, not in the repository)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
@@ -62,6 +64,7 @@ A discord.py gateway client (intents: guilds, guild_messages, message_content, d
 - Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). Image, audio (including voice messages) and video attachments on a live message addressed to the bot (`direct` / `bot-followup`), or on the referenced message of a reply or mention-only reply, are first sent by `media_local.py` in one multimodal call to the local Gemma 4 12B IT; on failure it returns `(None, info)` and `gate.py` falls back to the frontier side, where the supplementary frontier models open the downloaded image paths themselves. Audio is transcoded to 16 kHz mono WAV with `ffmpeg`; video is probed with `ffprobe`, then `ffmpeg` samples representative frames (≤ 768 px, 1–4 frames) and, when needed, extracts the audio track.
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
 - DBOS start: `main()` calls `DBOS.launch()` on the same asyncio loop to start the durable background queues (see "Durable background pipelines" below).
+- Note pull on startup: `asyncio.create_task` plus `asyncio.to_thread(r2_notes.pull)` restores research notes from object storage in the background. It does not delay Discord gateway readiness, and a failure does not stop startup (fail-open). See "Object storage note sync" below.
 - Background loops: research signal loop, research queue loop (every 15 s it looks for pending, completed and timed-out items and enqueues DBOS workflows), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, every 5 s it moves rows from `frontier/local-fallback-queue.jsonl` into the DBOS queue), page conversion poll loop (`page_markdown_poll_loop`, enqueues the DBOS page conversion workflow).
 - A REST poller fills in messages that the gateway missed.
 
@@ -84,7 +87,7 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 - The watchdog keeps each server alive by calling its `run-*.sh` every 30 seconds.
 
 ### Knowledge base (`knowledge/`, `kb.py`, `kb_answer.py`)
-Per-topic Markdown notes built up by the research jobs (supplementary frontier model), plus `INDEX.md`. For details, see [knowledge-and-research](knowledge-and-research.en.md).
+Per-topic Markdown notes built up by the research jobs (supplementary frontier model), plus `INDEX.md`. Local `knowledge/` is the fast on-disk cache for BM25 retrieval, and the same notes are kept in sync with S3-compatible object storage (Cloudflare R2). For details, see [knowledge-and-research](knowledge-and-research.en.md).
 
 ### Local-first answers, search and page text (`local_first.py`, `search_store.py`, `page_markdown.py`)
 `local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. The conversion of pending pages by `page_markdown.py` is run in a separate process by the DBOS queue; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
@@ -119,7 +122,7 @@ Since 2026-12-20, only three background pipelines that take long or would be cos
 ### Config and payload schema validation (msgspec 0.23.0) — `schemas.py`
 Since 2026-12-20, `gate_config.json` and the JSON exchanged between modules are validated with **msgspec 0.23.0** (`msgspec==0.23.0`) structs (`schemas.py`). The goal is to catch key typos and type mistakes in an edited config at the moment it is read.
 
-- **`gate_config.json`.** `GateConfig` declares the 191 valid configuration keys and rejects unknown keys (`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)` validates the file and returns a plain dict with **only the keys present in the file**, so each caller's own `.get(...)` defaults keep working. If the file has a key typo, a wrong value type (for example a string where a number is expected) or malformed JSON, the error is logged once per file modification time and the **last-known-good config** is kept. If no good config has been read yet (cold start), the caller's `fallback` (module defaults) is used. Wired into `gate.config()`, `search_store.cfg()` (`page_markdown` reads its settings through it too), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py` and `watchdog-routine-check.py`.
+- **`gate_config.json`.** `GateConfig` declares the 230 valid configuration keys and rejects unknown keys (`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)` validates the file and returns a plain dict with **only the keys present in the file**, so each caller's own `.get(...)` defaults keep working. If the file has a key typo, a wrong value type (for example a string where a number is expected) or malformed JSON, the error is logged once per file modification time and the **last-known-good config** is kept. If no good config has been read yet (cold start), the caller's `fallback` (module defaults) is used. Wired into `gate.config()`, `search_store.cfg()` (`page_markdown` reads its settings through it too), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py`, `watchdog-routine-check.py` and `r2_notes.py`.
 - **DBOS workflow payloads.** The arguments of the five workflows are checked on enqueue against strict structs (`ResearchTriggerPayload`, `ResearchFollowupPayload`, `ResearchTimeoutPayload`, `LocalFallbackPayload`, `PageMarkdownBatchPayload`, all rejecting unknown fields). On a mismatch it only logs a warning and passes the payload on, so a pending reply is never dropped because of validation.
 - **JSONL queue records.** `ResearchQueueItem` (`research-queue.jsonl`), `ResearchDoneRow` (`research-done.jsonl`) and `LocalFallbackItem` (`frontier/local-fallback-queue.jsonl`) allow extra fields for backward compatibility with older rows. Malformed or schema-invalid rows are skipped (`research_queue.py`, `frontier/local_fallback.py`).
 - **System `python3` compatibility.** Detached processes such as `frontier/pool.py`, `research/run.py` and `selfmod.py` run under the system `python3`, which has no msgspec. `schemas.py` therefore imports msgspec optionally and, without it, falls back to the plain standard-library `json` behaviour with no `ImportError` (no validation).
@@ -132,7 +135,7 @@ FORWARD answers are handled first by the supplementary frontier model pool, with
 2. **Signal-based research job** (supplementary frontier model, `run.py signal`) — relay starts it in the background as soon as there is a signal worth researching or a question enters the queue (no webhook). It investigates queued questions and technical topics that came up in chat, organizes them into `knowledge/` notes, and stores per-channel read positions in `state.json`.
 3. **45-minute research refresh job** (supplementary frontier model, `run.py scheduled`) — `scheduler.sh`, kept alive by the watchdog, runs it every 45 minutes (`research_scheduled_interval_s` 2700). A script first does a cheap check of the queue and of notes due for a refresh; when there is nothing to do it exits without calling the model. Otherwise It first handles questions still waiting in the queue, then picks only notes that were actually read in the last 5 hours (the answer routine's `참조` log entries and local note-answer lookups), checks whether they are outdated, and improves them. It skips notes modified in the last 15 minutes or refreshed less than 60 minutes ago, refreshes at most 2 per run, and exits right away when nothing qualifies.
 
-Only one research job runs at a time (file lock); a signal that arrives during a run is not dropped but kept and run once more afterwards. Time limits are 15 minutes for signal runs and 10 for scheduled runs; each run is recorded in `runs.jsonl` with its full output in `logs/`. The routine and the research jobs coordinate with relay **only through files** (the queue file belongs to relay; the research job appends to the completion file). Neither needs to know the other's internals.
+Only one research job runs at a time (file lock); a signal that arrives during a run is not dropped but kept and run once more afterwards. Time limits are 15 minutes for signal runs and 10 for scheduled runs; each run is recorded in `runs.jsonl` with its full output in `logs/`. Before the worker starts, `r2_notes.pull()` restores notes from object storage; after a worker actually ran, `r2_notes.push()` uploads changed notes. The end row in `runs.jsonl` records `r2_pulled` / `r2_pushed` counts, and variables whose names start with `R2_` are removed from the worker environment. A failed pull or push does not stop research (fail-open). The routine and the research jobs coordinate with relay **only through files** (the queue file belongs to relay; the research job appends to the completion file). Neither needs to know the other's internals.
 
 ### Watchdog (`watchdog.sh`)
 Every 30 seconds it checks the relay process and its heartbeat. If the process is gone or the heartbeat hasn't been updated for more than 180 seconds, it restarts relay, and it also keeps the usage notice script, the local model servers, the 45-minute research refresh script and keepawake alive. `start.sh` starts the watchdog only if it isn't already running.
@@ -165,11 +168,23 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 | `search-store/**` | relay, page worker | Perplexity Search API results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
-| `knowledge/**` | research jobs, answer routine (`참조` entries) | notes, index, research log, read positions |
-| `research/runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration), full output, received wake payloads |
+| `knowledge/**` | research jobs, answer routine (`참조` entries), `r2_notes.py` | notes, index, research log, read positions. Local BM25 cache, kept in sync with object storage |
+| `.r2-sync.lock` | `r2_notes.py` | advisory lock for sync of the default `knowledge/` folder |
+| `research/runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration, `r2_pulled` / `r2_pushed`), full output, received wake payloads |
 
 ## Secrets
-The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes.
+The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes. Object-storage access keys are read from a cloud secret store (Key Vault) and kept in memory only for 1 hour; if the store cannot be reached, environment variables or a mode-0600 local file are used. The values are never logged.
+
+## Object storage note sync (`r2_notes.py`)
+Since 2026-12-20, research notes are kept in sync with S3-compatible object storage (Cloudflare R2). Signing uses AWS SigV4 (`region="auto"`, `service="s3"`, path-style) with the standard library and `requests`, and no extra package. Account, bucket and vault names live only in configuration; this document uses placeholders such as `<account-id>`, `<bucket>` and `<vault-name>`.
+
+- **Local folder is the cache.** Retrieval (`kb.py`) still reads only local `knowledge/`. Object storage restores notes when a host is new or the disk is empty, and keeps notes that research writes.
+- **Commands.** `pull()`, `push()`, `sync()`, `status()`; CLI: `python3 r2_notes.py status|pull|push|sync`.
+- **Sync rules.** An MD5 ETag (including a weak `W/"..."` form) decides whether content is the same. When content differs, a remote note is downloaded only if its `LastModified` is more than 1 second newer than the local mtime. A downloaded file is written to a temp file, swapped in with `os.replace`, and given the remote time with `os.utime`. Sync of the default folder uses the advisory lock `.r2-sync.lock`. Dotfiles, temp files, path traversal and non-`.md` files are skipped. A file deleted on one side is not deleted on the other.
+- **Credentials.** The cloud secret store (Key Vault) is tried first and cached in memory only for 1 hour. After a failure, it is not retried for 5 minutes. Next come environment variables, then `.r2_credentials.json` only when its mode is 0600. A file with more open permissions is ignored.
+- **Fail-open.** If sync is off, credentials are missing, or the store is unreachable, relay, BM25 retrieval and research keep going.
+- **Config.** `r2_notes_enabled` (default true; false turns it off), `r2_account_id`, `r2_bucket`, `r2_prefix` (default `knowledge/`), `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s` (default 20 s). Validated by `schemas.py`.
+- **Tests.** `venv/bin/python test_r2_notes.py` (8 tests): path checks, SigV4 signing, pull/push/sync convergence, fail-open behaviour, 0600 enforcement, and stripping `R2_` environment variables from the research worker.
 
 ## Supplementary frontier model pool
 - **Three supplementary frontier models:** there are now three supplementary frontier models running headless on this server. `frontier/pool.py` gives each job to whichever has headroom at that moment.
