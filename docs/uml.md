@@ -217,11 +217,11 @@ classDiagram
   class api_server_py {
     <<api_server.py>>
     +handle_health() 비인증 헬스체크
-    +handle_models() 모델 목록 조회 (/v1/models, 별칭 /models)
-    +handle_model_retrieve() 단건 모델 조회 (/v1/models/{id}, /models/{id})
+    +handle_models() 모델 목록 조회, speedwagon만 (/v1/models, 별칭 /models)
+    +handle_model_retrieve() 단건 모델 조회, speedwagon 외에는 404 (/v1/models/{id}, /models/{id})
     +handle_options() CORS 사전 요청, 인증 없이 204
     +cors_middleware() Origin 요청에 CORS 헤더 추가
-    +handle_chat_completions() 채팅 완성·SSE 스트리밍
+    +handle_chat_completions() 채팅 완성·SSE 스트리밍, speedwagon 외 모델은 400
     +KeyLoader() 0600 키 파일 검증·자동 재로드
     +gather_web_search() FrogNano 검색 판단·의도(answer/title) 분류, search_store 조회, 결과 블록 생성
     +is_title_generation_request() 클라이언트 자동 제목 요청 규칙 감지, FrogNano로 전달

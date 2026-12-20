@@ -217,11 +217,11 @@ classDiagram
   class api_server_py {
     <<api_server.py>>
     +handle_health() unauthenticated health check
-    +handle_models() list models (/v1/models, alias /models)
-    +handle_model_retrieve() retrieve one model (/v1/models/{id}, /models/{id})
+    +handle_models() list models, speedwagon only (/v1/models, alias /models)
+    +handle_model_retrieve() retrieve one model, 404 unless speedwagon (/v1/models/{id}, /models/{id})
     +handle_options() CORS preflight, 204 without auth
     +cors_middleware() add CORS headers for Origin requests
-    +handle_chat_completions() chat completions & SSE streaming
+    +handle_chat_completions() chat completions & SSE streaming, 400 for any model other than speedwagon
     +KeyLoader() 0600 key file check & hot-reload
     +gather_web_search() FrogNano search decision and intent (answer/title) classification, search_store lookup, result block
     +is_title_generation_request() rule detection of client auto-title requests, forward to FrogNano

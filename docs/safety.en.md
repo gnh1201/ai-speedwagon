@@ -13,7 +13,7 @@ The bot never says which model or provider it runs on. This is enforced in two l
 ## Keeping reasoning out of Discord (2026-12-21)
 - Discord replies must never show reasoning. A note answer first reasons in a hidden `<think>` block (3–5 lines), but before posting `gate.strip_reasoning` removes closed, unclosed and opener-less `<think>`, `<thought>` and `<|channel>thought … <channel|>` blocks and any leftover tags. Greetings, small talk and media answers are cleaned by the same function.
 - A note answer is checked again at the end with `gate.reasoning_leak` and is not posted if a reasoning marker remains. Logs record only the reasoning state and character count, never the text.
-- Unlike Discord, the `<think>` block of the Chat Completions-compatible HTTP API (`speedwagon`, `gemma-4-12b-it`) is shown to the calling client as is.
+- Unlike Discord, the `<think>` block of the Chat Completions-compatible HTTP API (`speedwagon`, the only model that can be selected from outside) is shown to the calling client as is.
 
 ## 2. Not making things up
 - Note answers: reject numbers/dates/versions/prices/names not found in the notes, the question or the conversation; reject verification claims such as "확인했어요" ("I've checked"); reject guesses about scale; reject partial answers ("I don't have that information"); check date tense.

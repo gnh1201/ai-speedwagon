@@ -13,7 +13,7 @@
 ## 추론은 Discord에 보이지 않기 (2026-12-21)
 - Discord 답변에는 추론 내용이 보이면 안 돼요. 노트 답변은 숨김 `<think>` 블록(3–5줄)으로 먼저 추론하지만, 게시 전에 `gate.strip_reasoning`이 닫힌·닫히지 않은·여는 태그가 빠진 `<think>`·`<thought>`·`<|channel>thought … <channel|>` 블록과 남은 태그를 지워요. 인사·잡담·미디어 답변도 같은 함수로 정리해요.
 - 노트 답변은 마지막에 `gate.reasoning_leak`으로 다시 확인하고, 추론 표시가 남아 있으면 올리지 않아요. 로그에는 원문 없이 추론 상태와 글자 수만 남아요.
-- Chat Completions 호환 HTTP API(`speedwagon`, `gemma-4-12b-it`)의 `<think>` 블록은 Discord와 달리 호출한 클라이언트에 그대로 보여 줘요.
+- Chat Completions 호환 HTTP API(`speedwagon`, 외부에서 고를 수 있는 유일한 모델)의 `<think>` 블록은 Discord와 달리 호출한 클라이언트에 그대로 보여 줘요.
 
 ## 2. 지어내지 않기
 - 노트 답변: 노트·질문·대화에 없는 숫자/날짜/버전/가격/이름 거부, "확인했어요" 류 검증 주장 거부, 규모 추측 거부, 부분 답변("정보는 없어요") 거부, 날짜 시제 검사.
