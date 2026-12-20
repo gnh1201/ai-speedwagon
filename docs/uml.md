@@ -2,7 +2,7 @@
 
 **한국어** | [English](uml.en.md)
 
-이 문서는 구성 요소와 배치를 보여 주는 [구조도](architecture.md)와 별개로, 메시지가 모듈 사이를 어떻게 오가는지(시퀀스), 모듈끼리 어떻게 이어지는지(클래스·모듈 의존), 메시지와 리서치 대기열 항목이 어떤 상태를 거치는지(상태 기계)를 UML로 보여 줘요. 다이어그램은 GitHub에서 그려지는 Mermaid로 적었고, 모두 현재 `discord-relay` 코드를 기준으로 해요. 지면을 위해 세부 분기(다중 서버 규칙, DM, 문서 첨부, 이미지 등)는 줄였고, 자세한 규칙은 [message-flow](message-flow.md)와 [knowledge-and-research](knowledge-and-research.md)에 있어요.
+이 문서는 구성 요소와 배치를 보여 주는 [구조도](architecture.md)와 별개로, 메시지가 모듈 사이를 어떻게 오가는지(시퀀스), 모듈끼리 어떻게 이어지는지(클래스·모듈 의존), 메시지와 리서치 대기열 항목이 어떤 상태를 거치는지(상태 기계)를 UML로 보여 줘요. 다이어그램은 GitHub에서 그려지는 Mermaid로 적었고, 모두 현재 `discord-relay` 코드를 기준으로 해요. 지면을 위해 세부 분기(다중 서버 규칙, DM, 문서 첨부, 이미지·오디오·비디오 등)는 줄였고, 자세한 규칙은 [message-flow](message-flow.md)와 [knowledge-and-research](knowledge-and-research.md)에 있어요.
 
 ## 1. 시퀀스 다이어그램 — 메시지 처리 흐름
 

@@ -25,8 +25,9 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ lang.py                      # 답변 언어 판정(영어 메시지 → 영어 답변), 모델 호출 없음
 ├─ doc_attach.py                # 문서 첨부를 MarkItDown으로 변환해 로컬 답변 경로에 넘김
-├─ image_local.py               # 이미지 첨부를 로컬 Gemma 4 12B IT로 먼저 답함, 실패하면 프론티어 쪽 (2026-12-20)
-├─ audio_local.py               # 오디오 첨부·음성 메시지를 로컬 Gemma 4 12B IT로 먼저 답함, 실패하면 프론티어 쪽 (2026-12-20)
+├─ media_local.py               # 이미지·오디오·비디오 첨부를 로컬 Gemma 4 12B IT 한 번의 멀티모달 호출로 먼저 답함, 실패하면 프론티어 쪽 (2026-12-20)
+├─ image_local.py               # media_local.py를 다시 내보내는 호환 모듈
+├─ audio_local.py               # media_local.py를 다시 내보내는 호환 모듈
 ├─ deep_research.py             # 심층 조사 요청 인식, 모델 호출 없음
 ├─ selfmod.py                   # 소유자의 봇 수정 요청 실행: git 기준 커밋 기록, 검증 뒤 커밋·푸시, 실패 시 git 되돌림 (2026-12-19)
 ├─ prefilter.py                 # 기술 신호 정규식
@@ -58,7 +59,7 @@ local-llm/
 discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content, dm_messages).
 - 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 45초, 기술 신호가 있으면 20초 / 15개 / 4분 중 먼저 오는 것).
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
-- 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 직접 호출·후속이면 로컬 Gemma 4 12B IT가 이 이미지를 먼저 보고 답하고, 실패했을 때 보조 프론티어 모델이 이 경로의 이미지를 직접 열어 봐요. 오디오 첨부(음성 메시지 포함)는 미리 내려받지 않고, 로컬 오디오 처리(`audio_local.py`)가 필요할 때 CDN에서 받아 `ffmpeg`로 16 kHz 모노 WAV로 바꿔요.
+- 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 봇을 부르는 실시간 메시지(`direct` / `bot-followup`)나 답장·멘션만 있는 답장이 가리키는 메시지의 이미지·오디오(음성 메시지 포함)·비디오 첨부는 `media_local.py`가 로컬 Gemma 4 12B IT에 한 번의 멀티모달 호출로 먼저 보내고, 실패하면 `(None, info)`를 돌려주고 `gate.py`가 프론티어 쪽으로 넘겨요. 그때 보조 프론티어 모델이 내려받은 이미지 경로를 직접 열어 봐요. 오디오는 `ffmpeg`로 16 kHz 모노 WAV로 바꾸고, 비디오는 `ffprobe`로 스트림을 확인한 뒤 `ffmpeg`로 대표 프레임(최대 768 px, 1–4장)과 필요하면 음성 트랙을 뽑아요.
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
 - DBOS 기동: `main()`이 같은 asyncio 루프에서 `DBOS.launch()`를 불러 영속 백그라운드 큐를 띄워요(아래 "영속 백그라운드 파이프라인" 절).
 - 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초마다 대기·완료·타임아웃 항목을 찾아 DBOS 워크플로에 넣음), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 `frontier/local-fallback-queue.jsonl`의 항목을 DBOS 큐로 옮김), 페이지 변환 주기 루프(`page_markdown_poll_loop`, DBOS 페이지 변환 워크플로를 넣음).
@@ -72,7 +73,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 | 서버 | 포트 | 모델 | 용도 |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
-| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, 인사·잡담·지식 목록 답변과 그 검수, 노트·검색 답변 판정의 대체 수단. `nice`로 우선순위를 낮춰요 |
+| Gemma 4 12B IT | 127.0.0.1:8092 | Gemma 4 12B IT, QAT Q4_0 (`gemma-4-12b-it-qat-q4_0.gguf`) | 답변 작성, 의도 확인, 인사·잡담·지식 목록 답변과 그 검수, 노트·검색 답변 판정의 대체 수단, 이미지·오디오·비디오 첨부의 로컬 이해. `--mmproj`로 기동하고 비전·오디오 입력을 켜요. `nice`로 우선순위를 낮춰요 |
 
 - 둘 다 localhost에만 바인딩해요. 컨텍스트 4096, `--parallel 1`, `--ctx-checkpoints 2`, 프롬프트 캐시 한도(`--cache-ram`: FrogNano-4B-2609 640MB, Gemma 4 12B IT 256MB)를 둬요. 기본값(캐시 8GB)에서는 FrogNano-4B-2609가 12GB까지 커져 메모리 부족으로 종료된 적이 있어요.
 - 스레드: FrogNano-4B-2609 `-t 4 -tb 4`, Gemma 4 12B IT `-t 4 -tb 8`. 생성 스레드(`-t`)는 합계가 코어 수(8)를 넘지 않게 4+4로 두었어요. 예전(`-t 8`과 `-t 4 -tb 6`)에는 둘이 동시에 돌 때 서로 CPU를 빼앗아 FrogNano-4B-2609의 생성 속도가 초당 약 3.4토큰까지 떨어졌어요(지금은 약 12토큰). 프롬프트 처리(`-tb`)는 Gemma 4 12B IT가 8코어를 모두 써서 약 1100토큰 프롬프트가 초당 25 → 47토큰이 됐고, 동시에 돌 때 FrogNano-4B-2609는 초당 약 90 → 77토큰이에요. 답변 생성 자체는 CPU에서 초당 약 4토큰 안팎이라 가장 큰 시간 비용이에요.
@@ -140,7 +141,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 - `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.
 - `history.py` — 채널 최근 메시지 조회(첨부 포함).
 - `typing_indicator.py` — 처리 중 "입력 중" 표시.
-- `typing_loop.py` — 로컬 모델이 직접 호출(direct)이나 bot-followup 메시지를 처리하는 동안 relay 안에서 "입력 중" 표시를 약 8초마다 새로 보내요. 채널별 참조 수로 관리해서 같은 채널의 메시지 처리가 모두 끝나야 꺼지고, FORWARD로 넘어가면 기존 `typing_indicator.py`가 이어받아요.
+- `typing_loop.py` — 로컬 모델이 직접 호출(direct)이나 bot-followup 메시지를 처리하는 동안, 그리고 `media_local.py`가 이미지·오디오·비디오 첨부를 로컬에서 처리하는 동안 relay 안에서 "입력 중" 표시를 약 8초마다 새로 보내요. 채널별 참조 수로 관리해서 같은 채널의 메시지 처리가 모두 끝나야 꺼지고, FORWARD로 넘어가면 기존 `typing_indicator.py`가 이어받아요.
 - `usage_notice.py` — 답변 루틴이 15분 넘게 응답하지 못한 직접 호출에 "지금은 응답할 수 없는 상태예요."라고만 알려요(모델 없음). gate가 일부러 건너뛴 메시지는 제외해요.
 - `repo_scope.py` — 요청된 레포가 운영자가 관리하는 레포인지(그리고 보관 상태가 아닌지) 확인해요.
 - `coauthor.py` — PR 커밋에 요청자를 공동 작성자로 남기는 트레일러를 만들어요.
