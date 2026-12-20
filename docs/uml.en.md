@@ -160,6 +160,8 @@ classDiagram
   class search_store_py {
     <<search_store.py>>
     +search() Perplexity Search API, cache and request caps
+    +_serpapi_api() fail-open SerpApi search, result normalization and cooldown
+    +serpapi_api_key() secret-store key, 0600 file and memory cache
     +relevant() related items among stored results
     +context_block() search evidence block
   }
@@ -192,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 230 valid configuration keys, unknown keys rejected
+    +GateConfig 239 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -253,6 +255,7 @@ classDiagram
 - `relay.py` also calls name-call detection (`name_call.py`), interjection (`interject.py`), reply language (`lang.py`) and reply posting (`reply.py`). Only the core modules of the answer path are drawn here.
 - `selfmod.py` handles only the owner's bot-change requests: it records the base commit, commits and pushes verified changes with git, and rolls back with git on failure ([operations](operations.en.md)).
 - `r2_notes.py` keeps local `knowledge/` in sync with S3-compatible object storage (Cloudflare R2). Relay calls `pull()` on startup; the research job (`research/run.py`) calls `pull()` before a run and `push()` after it.
+- `search_store.py` uses fail-open SerpApi search in addition to the Perplexity Search API. A SerpApi failure is silently ignored, and after a 429, quota or authentication error it is not called for 15 minutes ("SerpApi search provider" in [knowledge-and-research](knowledge-and-research.en.md)).
 
 ## 3. State machine diagram — message and research-queue item
 

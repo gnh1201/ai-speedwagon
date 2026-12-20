@@ -160,6 +160,8 @@ classDiagram
   class search_store_py {
     <<search_store.py>>
     +search() Perplexity Search API, 캐시와 요청 한도
+    +_serpapi_api() fail-open SerpApi 검색, 결과 정규화와 쿨다운
+    +serpapi_api_key() 비밀 저장소 키, 0600 파일과 메모리 캐시
     +relevant() 쌓인 결과에서 관련 항목
     +context_block() 검색 근거 블록
   }
@@ -192,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
-    +GateConfig 유효한 설정 키 230개, 모르는 키 거부
+    +GateConfig 유효한 설정 키 239개, 모르는 키 거부
     +check_payload() DBOS 워크플로 페이로드 검증
     +decode_jsonl_line() JSONL 대기열 행 검증
   }
@@ -253,6 +255,7 @@ classDiagram
 - `relay.py`는 이름 호출(`name_call.py`), 끼어들기(`interject.py`), 답변 언어(`lang.py`), 답글 게시(`reply.py`)도 불러요. 여기서는 답변 경로의 핵심 모듈만 그렸어요.
 - `selfmod.py`는 소유자의 봇 수정 요청만 처리하고, 기준 커밋을 기록한 뒤 검증을 통과한 변경을 git으로 커밋·푸시하며 실패하면 git으로 되돌려요([operations](operations.md)).
 - `r2_notes.py`는 로컬 `knowledge/`와 S3 호환 객체 저장소(Cloudflare R2)를 맞춰요. relay는 기동 때 `pull()`하고, 리서치 작업(`research/run.py`)은 실행 전 `pull()`, 실행 뒤 `push()`해요.
+- `search_store.py`는 Perplexity Search API에 더해 fail-open SerpApi 검색을 써요. SerpApi가 실패하면 조용히 무시하고, 429·할당량·인증 오류 뒤에는 15분 동안 부르지 않아요([knowledge-and-research](knowledge-and-research.md)의 "SerpApi 검색 제공자" 절).
 
 ## 3. 상태 기계 다이어그램 — 메시지와 리서치 대기열 항목
 

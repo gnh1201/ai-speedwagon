@@ -20,7 +20,7 @@
 - **올리기(`push`).** 원격에 없거나 MD5가 다른 로컬 노트를 올려요.
 - **맞추기(`sync`).** 받기를 한 뒤 올리기를 해요. 한쪽에서 지운 파일은 다른 쪽에서 지우지 않아요.
 - **안전.** 받은 파일은 임시 파일에 쓴 뒤 `os.replace`로 바꾸고, `os.utime`으로 원격 시각을 맞춰요. 기본 `knowledge/` 동기화는 `.r2-sync.lock` 권고 잠금을 써요. 점 파일, 임시 파일, 경로 탈출, `.md`가 아닌 파일, 이름에 `.bak`이 있거나 `.tmp`로 끝나는 파일은 건너뛰어요. 저장소에 닿지 않거나 자격 증명이 없어도 검색과 리서치는 멈추지 않아요(fail-open).
-- **언제.** relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 `pull()`해요. 리서치 작업은 워커를 띄우기 전에 `pull()`, 워커가 끝난 뒤 `push()`하고 `runs.jsonl`에 `r2_pulled` / `r2_pushed`를 남겨요. 워커 환경에서는 `R2_`로 시작하는 변수를 빼요.
+- **언제.** relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 `pull()`해요. 리서치 작업은 워커를 띄우기 전에 `pull()`, 워커가 끝난 뒤 `push()`하고(보조 프론티어 모델이 하나도 실행되지 않았으면 올리기는 건너뜀) `runs.jsonl`에 `r2_pulled` / `r2_pushed`를 남겨요. 워커 환경에서는 `R2_`로 시작하는 변수를 빼요.
 - **명령.** `python3 r2_notes.py status|pull|push|sync`. `status`는 비밀값 없이 켜짐 여부, 로컬·원격 개수, 자격 증명 출처를 보여 줘요.
 - **설정.** `r2_notes_enabled`(기본 true, false면 끔), `r2_account_id`, `r2_bucket`, `r2_prefix`(기본 `knowledge/`), `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s`(기본 20초).
 - **테스트.** `venv/bin/python test_r2_notes.py`(8개).
@@ -80,12 +80,22 @@ stateDiagram-v2
 대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 작업을 실행해요(웨이크 간 최소 5분). 웹훅 대신 보조 프론티어 모델 작업을 백그라운드로 띄우고, 한 번에 하나만 돌며 실행 중에 온 웨이크는 합쳐서 끝난 뒤 한 번 더 실행해요. 이 버퍼는 답변 게이트와 독립이에요.
 
 ## 축적 검색 저장소 (`search_store.py`)
-- Perplexity Search API 결과는 모두 `/workspace/discord-relay/search-store/`에 쌓여요. `store.sqlite3`(검색어, 결과는 URL 기준 하나로 합침, 검색어-결과 연결)와 `searches.jsonl`(API 검색어 한 줄씩: 시간, 검색어, 메시지 해시, URL, 제목)이에요. 원래 메시지 식별자는 저장하지 않고 단방향 해시만 남겨요.
+- Perplexity Search API와 SerpApi 검색 결과는 모두 `/workspace/discord-relay/search-store/`에 쌓여요. `store.sqlite3`(검색어, 결과는 URL 기준 하나로 합침, 검색어-결과 연결)와 `searches.jsonl`(API 검색어 한 줄씩: 시간, 검색어, 메시지 해시, URL, 제목)이에요. 원래 메시지 식별자는 저장하지 않고 단방향 해시만 남겨요.
 - 로컬 답변은 이번 검색 결과와 함께 예전에 쌓인 관련 결과도 근거로 써요.
 - 리서치 작업은 저장된 검색 결과의 원문 발췌(`search_store.py query`, `recent`, `searches.jsonl`)는 쓰지 않고 자체 검색으로 조사해요(소유자 요청 2026-12-12 14:50). 아래처럼 Markdown으로 변환된 페이지 본문은 자체 검색과 함께 읽기 전용으로 쓸 수 있어요(2026-12-12 15:40).
-- **리서치는 검색을 새로 해요.** 신호·대기열·정기 실행 모두 보조 프론티어 모델이 자체 검색 도구로 실행마다 웹 검색을 새로 해요. 실행 환경에서 Perplexity 키를 빼서 relay의 Search API는 호출하지 않아요. 변환된 페이지 조회(`search_store.py pages`·`page`)는 API 호출 없는 읽기 전용 참고이고, 시간에 민감한 내용은 직접 검색해서 다시 확인해요. 리서치 실행(신호·대기열·정기)은 보조 프론티어 모델의 검색 옵션을 모두 켜고 돌아요. 첫째 모델은 웹 검색·웹 페이지 가져오기·셸 도구가 이미 허용돼 있고 따로 켤 검색 설정이 없어요. 둘째 모델은 실시간 검색에 더해 검색 컨텍스트 크기를 가장 큰 값(high)으로 올려요. 셋째 모델은 웹 검색과 URL 읽기가 항상 켜진 기본 도구라 끌 수 있는 스위치가 없어요. 실행 때마다 붙이는 인자만 쓰고 전역 설정은 건드리지 않으며, 답변(FORWARD) 실행은 그대로예요. 끄려면 `pool_research_search_all`을 false로 해요.
+- **리서치는 검색을 새로 해요.** 신호·대기열·정기 실행 모두 보조 프론티어 모델이 자체 검색 도구로 실행마다 웹 검색을 새로 해요. 실행 환경에서 Perplexity 키와 `SERPAPI`로 시작하는 변수를 빼서 relay의 Search API는 호출하지 않아요. 변환된 페이지 조회(`search_store.py pages`·`page`)는 API 호출 없는 읽기 전용 참고이고, 시간에 민감한 내용은 직접 검색해서 다시 확인해요. 리서치 실행(신호·대기열·정기)은 보조 프론티어 모델의 검색 옵션을 모두 켜고 돌아요. 첫째 모델은 웹 검색·웹 페이지 가져오기·셸 도구가 이미 허용돼 있고 따로 켤 검색 설정이 없어요. 둘째 모델은 실시간 검색에 더해 검색 컨텍스트 크기를 가장 큰 값(high)으로 올려요. 셋째 모델은 웹 검색과 URL 읽기가 항상 켜진 기본 도구라 끌 수 있는 스위치가 없어요. 실행 때마다 붙이는 인자만 쓰고 전역 설정은 건드리지 않으며, 답변(FORWARD) 실행은 그대로예요. 끄려면 `pool_research_search_all`을 false로 해요.
 - API 키는 git 밖의 권한 600 파일에서 읽고, 오래되면 클라우드 비밀 저장소에서 다시 읽어요. 키는 로그·문서·채팅에 남기지 않아요.
 - 설정: `search_enabled`, `search_store_context`, `search_max_queries_per_msg`(3), `search_max_results`(5), `search_max_requests_per_hour`(30), `search_max_requests_per_day`(300), `search_cache_h`(72), `search_cache_h_realtime`(6), `search_context_results`(4), `search_context_chars`(1200), `search_skip_on_strong_note`, `local_first_note_chars`(900), `local_first_rate_per_hour`(30).
+
+### SerpApi 검색 제공자 (fail-open)
+2026-12-20부터 `search_store.py`는 Perplexity Search API에 더해 SerpApi(`https://serpapi.com/search.json`)를 검색 제공자로 써요. SerpApi는 사용량 제한이 있는 API라서, 어떤 실패든 조용히 무시하고 답변 흐름을 막지 않아요(fail-open).
+- **요청과 정규화.** 요청에는 설정된 검색 엔진(`serpapi_engine`), 검색어, 결과 수(`search_max_results`, 최대 20)를 넣고, 값이 있으면 언어(`serpapi_hl`)와 국가(`serpapi_gl`)도 넣어요. 제한 시간은 `serpapi_timeout_s`(기본 10초)예요. 응답의 `organic_results`는 기존 검색 결과와 같은 형식(`url`, `title`, `snippet`, `date`, `last_updated`)으로 바꾸고, http/https 주소가 아닌 항목은 버려요. 결과는 같은 SQLite 캐시와 축적 저장소에 쌓이고, 새 결과 주소는 똑같이 페이지 변환 대기열로 가요.
+- **언제 부르나.** `serpapi_mode`가 `"fallback"`(기본)이면 Perplexity 키가 없거나, Perplexity 호출이 실패하거나, 결과가 비었을 때만 SerpApi를 불러요. `"merge"`이면 Perplexity도 성공했을 때 SerpApi를 함께 부르고 두 결과를 URL 기준으로 합쳐요(Perplexity 결과가 앞). 검색어별 출처는 `api`, `api+serpapi`, `serpapi (fallback)`, `serpapi`로 기록돼요. 시간당·일당 요청 한도(`search_max_requests_per_hour`, `search_max_requests_per_day`)와 캐시는 두 제공자가 함께 써요.
+- **실패하면 무시.** HTTP 429·401·403·5xx, 응답 JSON의 `"error"`(할당량 등), 시간 초과, 네트워크 오류, 깨진 JSON, 키 없음, 꺼짐, 쿨다운은 예외를 올리지 않고 빈 결과로 넘어가요. Perplexity가 성공했으면 SerpApi 실패는 조용히 무시해요. 둘 다 실패하면 결과 없이 넘어가고, 성공 캐시는 덮어쓰지 않아요.
+- **쿨다운.** HTTP 401·403·429이거나 할당량·인증 오류로 보이는 JSON `"error"`이면 메모리에 `serpapi_cooldown_s`(기본 900초, 15분) 동안 쿨다운을 두고, 그동안 SerpApi를 부르지 않아요. 재시작하면 쿨다운은 사라져요. 5xx·시간 초과·네트워크 오류·키 없음은 쿨다운을 걸지 않아요. Perplexity 키 없이 SerpApi만 쿨다운 중이면 검색어 출처는 `serpapi cooldown`이에요.
+- **키.** 클라우드 비밀 저장소(Key Vault)의 `<vault-name>` / `<secret-name>`에서 로그인된 CLI로 읽고, 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`(폴더 권한 0700)에 원자적으로 저장하며 메모리에도 둬요. 그룹이나 다른 사용자가 읽을 수 있는 파일은 쓰지 않아요. 키는 `search_key_refresh_h`(기본 24시간)마다 다시 읽어요. 저장소를 읽지 못하면 키가 없을 때는 5분, 예전 키가 있을 때는 1시간 뒤에 다시 시도하고, 그동안은 예전 키를 계속 써요. `gate.py`는 기동 때 두 검색 키를 백그라운드로 미리 읽어요. HTTP 예외 문자열에는 키가 들어간 요청 주소가 담길 수 있어서 그대로 기록하지 않고 예외 종류만 남겨요. 키는 로그·문서·채팅에 남기지 않아요. 리서치 워커 환경에서는 `SERPAPI`로 시작하는 변수를 빼요.
+- **설정.** `serpapi_enabled`(기본 true, false면 끔), `serpapi_kv_vault`, `serpapi_kv_secret`, `serpapi_engine`, `serpapi_timeout_s`(10), `serpapi_cooldown_s`(900), `serpapi_mode`(`fallback`), `serpapi_hl`(빈 값), `serpapi_gl`(빈 값). 비밀 저장소와 비밀 이름은 설정에만 두고 문서에는 적지 않아요.
+- **테스트.** `venv/bin/python test_serpapi_search.py`(8개): 성공 결과 정규화와 캐시, 429 쿨다운, 할당량 JSON 오류 쿨다운, 500·시간 초과·깨진 JSON과 키 노출 없음, 키 없음, fallback·merge 모드, 키 파일 권한과 저장소 갱신, 리서치 워커의 `SERPAPI` 환경 변수 제거.
 
 ## 페이지 본문 변환 (Microsoft MarkItDown)
 Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페이지를 받아 Markdown으로 바꿔 쌓아요(`page_markdown.py`, MarkItDown 0.1.10 + PDF 지원).
