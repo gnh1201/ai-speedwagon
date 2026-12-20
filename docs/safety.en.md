@@ -63,3 +63,8 @@ Gate errors, model errors, timeouts, lock wait exceeded, Gemma 4 12B IT down, ju
 - **Checks and tests:** `python3 frontier/pool.py status` (usage, headroom, cooldown and next choice per model), `python3 tmp/pool_test63.py` (8 samples, no model calls), `python3 tmp/pool_test65.py` (8 samples: three-model selection and parsing of the third model's output and usage, fake executables, no model calls).
 - **Rollback (third model only):** remove its entry from `pool_engines` (no restart needed). If its executable is missing or it is logged out, it goes into cooldown by itself and is skipped.
 - **Rollback:** `"forward_backend": "routine"` (no restart needed), or restore the earlier files from git history and restart the relay.
+
+## Chat Completions-compatible HTTP API & Tunnel Security
+- `api_server.py` binds strictly to loopback (`127.0.0.1:8093`); external traffic enters only through a remotely-managed Cloudflare Tunnel (`cloudflared`).
+- All `/v1/*` endpoints verify `Authorization: Bearer` with `hmac.compare_digest`, and auth headers or keys are never logged.
+- Both the API key (`~/.config/discord-relay/api.key`) and the tunnel token (`~/.config/discord-relay/cloudflared-<name>.token`) live outside the repository with mode `0600`; `api_server.py` rejects key files looser than `0600`, and `cloudflared` uses `--token-file` so the token never appears in process command lines.

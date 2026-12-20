@@ -63,3 +63,8 @@ gate 오류, 모델 오류, 타임아웃, 잠금 대기 초과, Gemma 4 12B IT �
 - **확인과 테스트:** `python3 frontier/pool.py status`(모델별 사용률·여유·쿨다운·다음 선택), `python3 tmp/pool_test63.py`(8개, 모델 호출 없음), `python3 tmp/pool_test65.py`(8개, 세 모델 선택과 셋째 모델의 출력·사용량 해석, 가짜 실행 파일 사용, 모델 호출 없음).
 - **롤백(셋째 모델만):** `pool_engines`에서 그 항목만 지우면 돼요(재시작 필요 없음). 실행 파일이 없거나 로그아웃 상태면 알아서 쿨다운에 들어가 건너뛰어요.
 - **롤백:** `"forward_backend": "routine"`(재시작 필요 없음), 또는 git 이력에서 이전 파일을 꺼내 relay를 재시작해요.
+
+## Chat Completions 호환 HTTP API와 터널 보안
+- `api_server.py`는 루프백(`127.0.0.1:8093`)에만 바인딩하고, 외부 접근은 원격 관리 Cloudflare Tunnel(`cloudflared`)을 통해서만 허용해요.
+- `/v1/*` 엔드포인트는 `Authorization: Bearer` 헤더를 `hmac.compare_digest`로 검증하며, 인증 헤더나 키 값은 로그에 남기지 않아요.
+- API 키(`~/.config/discord-relay/api.key`)와 터널 토큰(`~/.config/discord-relay/cloudflared-<name>.token`)은 모두 저장소 밖에 권한 `0600`으로 두며, 키 파일 권한이 `0600`보다 느슨하면 API 서버가 인증을 거부해요. `cloudflared`는 `--token-file`을 사용해 프로세스 인자 목록에 토큰이 노출되지 않아요.

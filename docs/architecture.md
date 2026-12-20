@@ -139,8 +139,15 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 
 리서치 작업은 한 번에 하나만 돌고(파일 잠금), 실행 중에 온 신호는 버리지 않고 모아 두었다가 끝난 뒤 한 번 더 실행해요. 시간 제한은 신호 15분, 정기 10분이고, 실행 기록은 `runs.jsonl`, 전체 출력은 `logs/`에 남아요. 워커를 띄우기 전에 `r2_notes.pull()`로 객체 저장소의 노트를 받고, 워커가 실제로 돈 뒤에는 `r2_notes.push()`로 바뀐 노트를 올려요. `runs.jsonl`의 끝 줄에 `r2_pulled` / `r2_pushed` 개수를 남기고, 워커 환경에서는 `R2_`로 시작하는 변수를 빼요. 받거나 올리기에 실패해도 리서치는 계속해요(fail-open). 루틴과 리서치 작업은 relay와 **파일로만** 약속을 맺어요(대기열 파일은 relay 소유, 완료 파일은 리서치 작업이 추가). 서로의 내부를 몰라도 돼요.
 
+### Chat Completions 호환 HTTP API (`api_server.py`)와 Cloudflare Tunnel
+`api_server.py`는 `aiohttp.web` 기반 HTTP 서버로, 기본값인 `127.0.0.1:8093`에만 바인딩해 외부에 포트를 직접 열지 않아요.
+- **엔드포인트:** `GET /health`(비인증, `{"status": "ok"}`), `GET /v1/models`(Bearer 인증), `POST /v1/chat/completions`(Bearer 인증, `stream: false`·`stream: true` SSE 모두 지원).
+- **모델 라우팅:** `speedwagon`은 마지막 사용자 메시지로 `kb.build_brief()`(fail-open)를 호출해 관련 지식 노트를 시스템 컨텍스트에 덧붙인 뒤 `:8092`(Gemma 4 12B IT)로 전달해요. `gemma-4-12b-it`(`:8092`)와 `frognano-4b-2609`(`:8091`)는 로컬 모델 서버로 직접 중계해요.
+- **인증과 설정:** `Authorization: Bearer <key>`를 상수 시간 비교(`hmac.compare_digest`)로 검증하며, 키는 저장소 밖 권한 `0600` 파일(`~/.config/discord-relay/api.key`)에서 읽어요. 파일 권한이 `0600`보다 느슨하면 요청을 거부하고, 파일 수정 시각이 바뀌면 재시작 없이 다시 읽어요. 설정 키 6개(`api_server_enabled`, `api_server_host`, `api_server_port`, `api_server_key_file`, `api_server_timeout_s`, `api_server_kb_brief`)는 `gate_config.json`과 `schemas.GateConfig`에서 검증해요.
+- **외부 노출:** `cloudflared tunnel --protocol http2 run --token-file ~/.config/discord-relay/cloudflared-<name>.token`으로 원격 관리 Cloudflare Tunnel을 실행해 HTTPS 트래픽을 `http://127.0.0.1:8093`으로 전달해요.
+
 ### 워치독 (`watchdog.sh`)
-30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, 45분 리서치 갱신 스크립트, keepawake를 함께 살려 둬요. `start.sh`는 워치독이 없을 때만 띄워요.
+30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, Chat Completions 호환 HTTP API 서버(`api_server.py`), `cloudflared` 터널(토큰 파일이 있을 때), 45분 리서치 갱신 스크립트, keepawake를 함께 살려 둬요. `start.sh`는 `api_server.py`·`cloudflared`와 워치독을 띄워요.
 
 ### 보조 스크립트
 - `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.

@@ -194,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 239 valid configuration keys, unknown keys rejected
+    +GateConfig 245 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -211,6 +211,13 @@ classDiagram
     +git_commit_and_push() commit and push verified changes
     +git_restore() roll back with git on failure
   }
+  class api_server_py {
+    <<api_server.py>>
+    +handle_health() unauthenticated health check
+    +handle_models() list models
+    +handle_chat_completions() chat completions & SSE streaming
+    +KeyLoader() 0600 key file check & hot-reload
+  }
   class r2_notes_py {
     <<r2_notes.py>>
     +pull() download notes from object storage
@@ -226,6 +233,8 @@ classDiagram
   dbos_runtime_py --> research_queue_py : read and record queue status
   dbos_runtime_py --> schemas_py : validate workflow payloads
   research_queue_py --> schemas_py : validate JSONL rows
+  api_server_py --> schemas_py : gate_config.json
+  api_server_py --> kb_py : build_brief
   gate_py --> schemas_py : validate gate_config.json
   search_store_py --> schemas_py : validate gate_config.json
   selfmod_py ..> schemas_py : validate gate_config.json

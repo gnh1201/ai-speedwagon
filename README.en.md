@@ -101,6 +101,8 @@ flowchart LR
 
 The local models (FrogNano-4B-2609, Gemma 4 12B IT) and the llama.cpp servers are referred to by their real names. The three models that do research and work on this server are called only "supplementary frontier model". The hosted answer side is described only with generic terms such as "frontier model", "agent system" and "routine" (a scheduled or triggered automated task).
 
+- **Chat Completions-compatible HTTP API & Cloudflare Tunnel:** `api_server.py` listens strictly on `127.0.0.1:8093` and exposes `GET /health` (unauthenticated), `GET /v1/models`, and `POST /v1/chat/completions` (non-streaming and SSE streaming, Bearer auth). It serves `speedwagon` (local BM25 knowledge brief + Gemma 4 12B IT), `gemma-4-12b-it`, and `frognano-4b-2609`, exposed over HTTPS via a `cloudflared` tunnel (`--protocol http2`, `--token-file`). For restoration, place two mode-`0600` files outside the repository: `~/.config/discord-relay/api.key` (Bearer API key) and `~/.config/discord-relay/cloudflared-<name>.token` (tunnel run token). See [docs/architecture.en.md](docs/architecture.en.md) and [docs/operations.en.md](docs/operations.en.md).
+
 ## Scope
 
 This repository contains no source code, tokens, webhook URLs, server or user identifiers, raw chat logs, or actual knowledge note contents.
