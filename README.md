@@ -14,7 +14,7 @@ Documentation of how the Technical Speedwagon Discord bot is put together today.
 |---|---|---|
 | 빠른 판단 | 로컬 소형 모델 **FrogNano-4B-2609 (Q4_K_M)** | 메시지 분류(SOCIAL/TECH/HARD), 작업 유형(WORK/RESEARCH)과 검색어 0–3개, 이름 호출, 끼어들기 판단, 리서치 필요 여부 |
 | 답변 작성 | 로컬 모델 **Gemma 4 12B IT** (QAT Q4_0) | 노트·검색 결과 기반 짧은 답변(의도 확인 포함), 인사·잡담·지식 목록 답변과 그 검수, 답변 판정의 대체 수단 |
-| 답변 판정·검색 | **Perplexity Decisions API**(`pplx-decider-v1.3`), **Perplexity Search API** | 노트·검색 답변을 PASS/FAIL로 판정(약 0.3초), 로컬 답변의 검색 결과 제공(SerpApi fail-open 검색으로 보완). 밖으로 나가는 텍스트는 검색어와 판정용 발췌·질문·답변뿐이에요 |
+| 답변 판정·검색 | **Perplexity Decisions API**(`pplx-decider-v1.3`), **Perplexity Search API** | 노트·검색 답변을 PASS/FAIL로 판정(약 0.3초), 로컬 답변의 검색 결과 제공(복수의 검색엔진 failover로 보완). 밖으로 나가는 텍스트는 검색어와 판정용 발췌·질문·답변뿐이에요 |
 | 작업 | 이 서버의 **보조 프론티어 모델** 세 개 중 여유 있는 쪽, 대체 경로는 프론티어 모델 기반 **에이전트 시스템** (답변 루틴) | 도구가 필요한 작업, 레포 수정 PR, 로컬로 답하지 못한 질문 |
 | 리서치 | 이 서버에서 직접 도는 **보조 프론티어 모델** 작업 (여러 모델 중 여유 있는 쪽) | 웹 리서치, 지식 노트 작성과 갱신 |
 

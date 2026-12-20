@@ -13,7 +13,7 @@ The core idea is **separation of roles**.
 |---|---|---|
 | Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, name calls, interjection decisions, whether research is needed |
 | Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers from notes + search results (with an intent check), greeting / small-talk / knowledge-list replies and their reviews, and the fallback for the answer judge |
-| Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers (backed up by fail-open SerpApi search). Only search queries and the excerpt, question and answer for the judge leave the box |
+| Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers (backed up by multi-search-engine failover). Only search queries and the excerpt, question and answer for the judge leave the box |
 | Work | Whichever of the three **supplementary frontier models** on this server has headroom; fallback: the **agent system** built on a frontier model (answer routine) | Tasks that need tools, PRs that modify repos, questions the local models couldn't answer |
 | Research | **Supplementary frontier model** jobs that run directly on this server (whichever of the models has headroom) | Web research, writing and refreshing knowledge notes |
 
