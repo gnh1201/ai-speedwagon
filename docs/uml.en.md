@@ -133,6 +133,8 @@ classDiagram
     +_intent_hint() intent summary for the local answer
     +_intent_for_queue() intent summary for the queue
     +research_queue_check() whether QUEUE is allowed
+    +strip_reasoning() remove reasoning blocks and leftover tags from Discord replies
+    +reasoning_leak() detect remaining reasoning markers, block posting
   }
   class request_intent_py {
     <<request_intent.py>>
@@ -147,6 +149,7 @@ classDiagram
   class kb_answer_py {
     <<kb_answer.py>>
     +try_answer() note answer generation, intent check, rule checks, judge
+    +_gen_note_answer() generate note answer with hidden <think> reasoning (3–5 lines), strip reasoning
     +answer_from_note() follow-up answer from that note after research
     +_decisions_judge() Perplexity Decisions API judge
     +try_list_answer() knowledge-list answer
@@ -194,7 +197,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 252 valid configuration keys, unknown keys rejected
+    +GateConfig 254 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -214,11 +217,18 @@ classDiagram
   class api_server_py {
     <<api_server.py>>
     +handle_health() unauthenticated health check
-    +handle_models() list models
+    +handle_models() list models (/v1/models, alias /models)
+    +handle_model_retrieve() retrieve one model (/v1/models/{id}, /models/{id})
+    +handle_options() CORS preflight, 204 without auth
+    +cors_middleware() add CORS headers for Origin requests
     +handle_chat_completions() chat completions & SSE streaming
     +KeyLoader() 0600 key file check & hot-reload
     +gather_web_search() FrogNano search decision and intent (answer/title) classification, search_store lookup, result block
     +is_title_generation_request() rule detection of client auto-title requests, forward to FrogNano
+    +_append_cot_turn_reminder() add CoT reminder to latest user message on multi-turn chats
+    +_append_cot_prefill() append assistant <think> prefill
+    +PrefillStreamRestorer restore prefill on first streamed delta, no duplicates
+    +ThinkTagTracker() log <think> state of responses (think=yes/unclosed/no/skip)
   }
   class r2_notes_py {
     <<r2_notes.py>>

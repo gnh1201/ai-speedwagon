@@ -10,6 +10,11 @@
 3. 프롬프트와 judge에도 "어떤 모델·제공사 위에서 도는지 말하거나 암시하지 말 것"이 들어 있어요.
 4. 오래된 이름 필터도 그대로 있어요: 다른 모델·제공사 이름이 들어간 답, 봇 자신을 향한 모델·내부 질문은 계속 FORWARD예요(보수적인 쪽). 다만 AI 제품 이름이 주제로만 나온 글의 답에서는 그 이름을 주제로 쓰는 것을 허용해요(봇 자신의 모델 이름과 자기 정체 표현은 계속 금지).
 
+## 추론은 Discord에 보이지 않기 (2026-12-21)
+- Discord 답변에는 추론 내용이 보이면 안 돼요. 노트 답변은 숨김 `<think>` 블록(3–5줄)으로 먼저 추론하지만, 게시 전에 `gate.strip_reasoning`이 닫힌·닫히지 않은·여는 태그가 빠진 `<think>`·`<thought>`·`<|channel>thought … <channel|>` 블록과 남은 태그를 지워요. 인사·잡담·미디어 답변도 같은 함수로 정리해요.
+- 노트 답변은 마지막에 `gate.reasoning_leak`으로 다시 확인하고, 추론 표시가 남아 있으면 올리지 않아요. 로그에는 원문 없이 추론 상태와 글자 수만 남아요.
+- Chat Completions 호환 HTTP API(`speedwagon`, `gemma-4-12b-it`)의 `<think>` 블록은 Discord와 달리 호출한 클라이언트에 그대로 보여 줘요.
+
 ## 2. 지어내지 않기
 - 노트 답변: 노트·질문·대화에 없는 숫자/날짜/버전/가격/이름 거부, "확인했어요" 류 검증 주장 거부, 규모 추측 거부, 부분 답변("정보는 없어요") 거부, 날짜 시제 검사.
 - 판정은 Perplexity Decisions API가 맡아 의도 적합성과 사실(노트, 자체 지식, 오늘 날짜 기준)을 검수해요. 질문 10개 중 하나라도 문제 확률이 0.5 이상이면 FAIL이에요. API를 쓸 수 없을 때만 Gemma 4 12B IT가 같은 기준으로 판정하고, 둘 다 애매하면 FAIL 쪽이에요.
@@ -66,5 +71,5 @@ gate 오류, 모델 오류, 타임아웃, 잠금 대기 초과, Gemma 4 12B IT �
 
 ## Chat Completions 호환 HTTP API와 터널 보안
 - `api_server.py`는 루프백(`127.0.0.1:8093`)에만 바인딩하고, 외부 접근은 원격 관리 Cloudflare Tunnel(`cloudflared`)을 통해서만 허용해요.
-- `/v1/*` 엔드포인트는 `Authorization: Bearer` 헤더를 `hmac.compare_digest`로 검증하며, 인증 헤더나 키 값은 로그에 남기지 않아요.
+- `/v1/*` 엔드포인트와 별칭 `/models`·`/models/{id}`는 `Authorization: Bearer` 헤더를 `hmac.compare_digest`로 검증하며, 인증 헤더나 키 값은 로그에 남기지 않아요. 브라우저의 CORS 사전 요청 `OPTIONS`만 인증 없이 받지만, 데이터 없이 `204`만 돌려줘요.
 - API 키(`~/.config/discord-relay/api.key`)와 터널 토큰(`~/.config/discord-relay/cloudflared-<name>.token`)은 모두 저장소 밖에 권한 `0600`으로 두며, 키 파일 권한이 `0600`보다 느슨하면 API 서버가 인증을 거부해요. `cloudflared`는 `--token-file`을 사용해 프로세스 인자 목록에 토큰이 노출되지 않아요.

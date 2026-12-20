@@ -10,6 +10,11 @@ The bot never says which model or provider it runs on. This is enforced in two l
 3. The prompts and the judge also include "do not say or imply which model or provider you run on".
 4. The older name filter is still in place: answers containing other model or provider names, and questions aimed at the bot about its model or internals, still become FORWARD (the conservative side). In answers to messages where an AI product name is only a topic, using that name as a topic is allowed (the bot's own model names and statements about its own identity stay forbidden).
 
+## Keeping reasoning out of Discord (2026-12-21)
+- Discord replies must never show reasoning. A note answer first reasons in a hidden `<think>` block (3–5 lines), but before posting `gate.strip_reasoning` removes closed, unclosed and opener-less `<think>`, `<thought>` and `<|channel>thought … <channel|>` blocks and any leftover tags. Greetings, small talk and media answers are cleaned by the same function.
+- A note answer is checked again at the end with `gate.reasoning_leak` and is not posted if a reasoning marker remains. Logs record only the reasoning state and character count, never the text.
+- Unlike Discord, the `<think>` block of the Chat Completions-compatible HTTP API (`speedwagon`, `gemma-4-12b-it`) is shown to the calling client as is.
+
 ## 2. Not making things up
 - Note answers: reject numbers/dates/versions/prices/names not found in the notes, the question or the conversation; reject verification claims such as "확인했어요" ("I've checked"); reject guesses about scale; reject partial answers ("I don't have that information"); check date tense.
 - The judge, the Perplexity Decisions API, reviews intent fit and facts (against the notes, its own knowledge, and today's date). If any of its ten questions has a problem probability of 0.5 or higher, the result is FAIL. Only when the API is unusable does Gemma 4 12B IT judge with the same criteria, and in doubt the result is FAIL.
@@ -66,5 +71,5 @@ Gate errors, model errors, timeouts, lock wait exceeded, Gemma 4 12B IT down, ju
 
 ## Chat Completions-compatible HTTP API & Tunnel Security
 - `api_server.py` binds strictly to loopback (`127.0.0.1:8093`); external traffic enters only through a remotely-managed Cloudflare Tunnel (`cloudflared`).
-- All `/v1/*` endpoints verify `Authorization: Bearer` with `hmac.compare_digest`, and auth headers or keys are never logged.
+- All `/v1/*` endpoints and the aliases `/models` and `/models/{id}` verify `Authorization: Bearer` with `hmac.compare_digest`, and auth headers or keys are never logged. Only the browser CORS preflight `OPTIONS` is accepted without auth, and it returns just `204` with no data.
 - Both the API key (`~/.config/discord-relay/api.key`) and the tunnel token (`~/.config/discord-relay/cloudflared-<name>.token`) live outside the repository with mode `0600`; `api_server.py` rejects key files looser than `0600`, and `cloudflared` uses `--token-file` so the token never appears in process command lines.

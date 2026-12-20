@@ -163,6 +163,7 @@ flowchart TD
   - 의도 분석을 `work_type`(로컬 우선의 `WORK`/`RESEARCH` 판정과 검색어 생성) 호출에 합쳐도 정확도는 유지됐어요(라벨 8/8 동일, 검색어 7/8 동일, 파싱 실패 0건). 하지만 출력이 늘어 한 번 호출이 길어져 지연 시간은 거의 줄지 않았어요(8개 합계 기존 79.0초, 합친 호출 78.1초).
   - 또 `work_type`에 합치면 로컬 답변으로 가지 않는 `WORK` 요청에도 쓰지 않는 의도 토큰을 쓰게 되고, `work_type`은 현재 메시지만 보는 반면 별도 의도 호출은 최근 대화 맥락을 받으므로 맥락이 필요한 후속 질문에서 의도 요약의 품질이 떨어져요.
 - **판정(judge):** 답이 의도에 직접 답했는지, 노트와 사실에 맞는지, 지어낸 숫자·날짜·확인했다는 주장이 없는지를 **Perplexity Decisions API**가 PASS/FAIL로 판정해요(위 "검수는 Perplexity Decisions API"). API를 쓸 수 없을 때만 Gemma 4 12B IT가 같은 기준으로 판정해요. FAIL이면 로컬 우선 경로는 리서치 대기열 검사로, 그 밖에는 FORWARD예요.
+- **숨김 추론과 추론 제거 (2026-12-21):** 노트 답변은 게시 전에 지우는 숨김 `<think>` 블록(3–5줄)으로 먼저 추론해요(`discord_note_answer_cot`, 생성 한도 `note_answer_cot_max_tokens` 480 이상, Gemma 공식 thinking은 계속 끔). 노트·인사·잡담·미디어 답변은 `gate.strip_reasoning`으로 `<think>`·`<thought>`·`<|channel>thought` 블록과 남은 태그를 지우고, 노트 답변에 추론 표시가 남아 있으면 `gate.reasoning_leak`이 게시를 막아요([knowledge-and-research](knowledge-and-research.md#노트-기반-로컬-답변-kb_answerpy)).
 - 모든 답변은 규칙 검사(한국어, 길이, 링크·질문·헤징 금지 등)와 출력 가드([safety](safety.md))도 통과해야 해요.
 - 지식 목록 요청("아는 주제 나열해줘")은 생성 없이 `INDEX.md`에서 짧은 분류 목록을 만들어요. 이 목록 답변의 검수는 Gemma 4 12B IT가 맡아요.
 

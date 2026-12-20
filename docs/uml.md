@@ -133,6 +133,8 @@ classDiagram
     +_intent_hint() 로컬 답변용 의도 요약
     +_intent_for_queue() 대기열용 의도 요약
     +research_queue_check() QUEUE 가능 여부
+    +strip_reasoning() Discord 답변에서 추론 블록·남은 태그 제거
+    +reasoning_leak() 남은 추론 표시 확인, 게시 차단
   }
   class request_intent_py {
     <<request_intent.py>>
@@ -147,6 +149,7 @@ classDiagram
   class kb_answer_py {
     <<kb_answer.py>>
     +try_answer() 노트 답변 생성, 의도 확인, 규칙 검사, 판정
+    +_gen_note_answer() 숨김 <think> 추론(3–5줄)으로 노트 답변 생성, 추론 제거
     +answer_from_note() 리서치 뒤 그 노트로 후속 답변
     +_decisions_judge() Perplexity Decisions API 판정
     +try_list_answer() 지식 목록 답변
@@ -194,7 +197,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
-    +GateConfig 유효한 설정 키 252개, 모르는 키 거부
+    +GateConfig 유효한 설정 키 254개, 모르는 키 거부
     +check_payload() DBOS 워크플로 페이로드 검증
     +decode_jsonl_line() JSONL 대기열 행 검증
   }
@@ -214,11 +217,18 @@ classDiagram
   class api_server_py {
     <<api_server.py>>
     +handle_health() 비인증 헬스체크
-    +handle_models() 모델 목록 조회
+    +handle_models() 모델 목록 조회 (/v1/models, 별칭 /models)
+    +handle_model_retrieve() 단건 모델 조회 (/v1/models/{id}, /models/{id})
+    +handle_options() CORS 사전 요청, 인증 없이 204
+    +cors_middleware() Origin 요청에 CORS 헤더 추가
     +handle_chat_completions() 채팅 완성·SSE 스트리밍
     +KeyLoader() 0600 키 파일 검증·자동 재로드
     +gather_web_search() FrogNano 검색 판단·의도(answer/title) 분류, search_store 조회, 결과 블록 생성
     +is_title_generation_request() 클라이언트 자동 제목 요청 규칙 감지, FrogNano로 전달
+    +_append_cot_turn_reminder() 멀티턴 마지막 user 메시지에 CoT 리마인더 추가
+    +_append_cot_prefill() 끝에 assistant <think> 프리필 추가
+    +PrefillStreamRestorer 스트리밍 첫 델타에 프리필 복원, 중복 방지
+    +ThinkTagTracker() 응답의 <think> 상태 기록 (think=yes/unclosed/no/skip)
   }
   class r2_notes_py {
     <<r2_notes.py>>
