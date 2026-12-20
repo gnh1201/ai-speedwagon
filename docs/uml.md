@@ -194,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
-    +GateConfig 유효한 설정 키 251개, 모르는 키 거부
+    +GateConfig 유효한 설정 키 252개, 모르는 키 거부
     +check_payload() DBOS 워크플로 페이로드 검증
     +decode_jsonl_line() JSONL 대기열 행 검증
   }
@@ -217,7 +217,8 @@ classDiagram
     +handle_models() 모델 목록 조회
     +handle_chat_completions() 채팅 완성·SSE 스트리밍
     +KeyLoader() 0600 키 파일 검증·자동 재로드
-    +gather_web_search() FrogNano 검색 판단, search_store 조회, 결과 블록 생성
+    +gather_web_search() FrogNano 검색 판단·의도(answer/title) 분류, search_store 조회, 결과 블록 생성
+    +is_title_generation_request() 클라이언트 자동 제목 요청 규칙 감지, FrogNano로 전달
   }
   class r2_notes_py {
     <<r2_notes.py>>

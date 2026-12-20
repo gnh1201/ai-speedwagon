@@ -194,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 251 valid configuration keys, unknown keys rejected
+    +GateConfig 252 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -217,7 +217,8 @@ classDiagram
     +handle_models() list models
     +handle_chat_completions() chat completions & SSE streaming
     +KeyLoader() 0600 key file check & hot-reload
-    +gather_web_search() FrogNano search decision, search_store lookup, result block
+    +gather_web_search() FrogNano search decision and intent (answer/title) classification, search_store lookup, result block
+    +is_title_generation_request() rule detection of client auto-title requests, forward to FrogNano
   }
   class r2_notes_py {
     <<r2_notes.py>>
