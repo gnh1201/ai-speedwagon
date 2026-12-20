@@ -11,9 +11,9 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ relay.py                     # 디스코드 게이트웨이 클라이언트, 신호 판정, 배치, 웹훅 POST, 큐 루프
 ├─ gate.py                      # decide(): 규칙 + FrogNano-4B-2609 + Gemma 4 12B IT 판단
 ├─ kb.py / kb_answer.py         # 노트 검색(BM25 + 고유 이름 규칙) / 노트 기반 답변 생성·규칙 검사·판정
-├─ local_first.py               # 로컬 우선 답변: 노트 + Perplexity Search API·SerpApi 결과 + 페이지 구절 → kb_answer
+├─ local_first.py               # 로컬 우선 답변: 노트 + Perplexity Search API·보조 검색 결과 + 페이지 구절 → kb_answer
 ├─ request_intent.py            # 요청 의도 한 문장 요약 (FrogNano-4B-2609) → 노트 답변 프롬프트 참고 (2026-12-19)
-├─ search_store.py              # Perplexity Search API·SerpApi(fail-open) 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
+├─ search_store.py              # Perplexity Search API·보조 검색(복수의 검색엔진 failover) 클라이언트, 축적 검색 저장소, 검색 캐시·요청 한도
 ├─ page_markdown.py             # 결과 페이지 → Markdown(MarkItDown), 백그라운드 변환(DBOS 큐가 요청), 상위 3개 미리 처리
 ├─ loop_watch.py                # 이벤트 루프·프로세스 멈춤 기록
 ├─ research_gate.py             # 리서치 웨이크 판단과 리서치 작업 실행
@@ -47,7 +47,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ test_dbos_runtime.py         # DBOS 영속 파이프라인 오프라인 테스트 (2026-12-20)
 ├─ test_schemas.py              # msgspec 스키마 검증 오프라인 테스트 (2026-12-20)
 ├─ test_r2_notes.py             # 객체 저장소 노트 동기화 오프라인 단위 테스트 (2026-12-20)
-├─ test_serpapi_search.py       # SerpApi fail-open 검색 오프라인 단위 테스트 (2026-12-20)
+├─ test_serpapi_search.py       # 복수의 검색엔진 failover 오프라인 단위 테스트 (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS 상태, 중복 전송 방지 장부 (런타임, 저장소에는 없음)
 └─ tmp/                         # 테스트와 평가 스크립트
 local-llm/
@@ -91,11 +91,11 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 리서치 작업(보조 프론티어 모델)이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 로컬 `knowledge/`는 BM25 검색용 빠른 디스크 캐시이고, 같은 노트는 S3 호환 객체 저장소(Cloudflare R2)와 맞춰요. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 로컬 우선 답변·검색·페이지 본문 (`local_first.py`, `search_store.py`, `page_markdown.py`)
-`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API와 SerpApi(fail-open) 검색 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API와 보조 검색(복수의 검색엔진 failover) 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
-### 외부 API (Perplexity, SerpApi)
+### 외부 API (Perplexity, 복수의 검색엔진 failover)
 - **Search API** (`search_store.py`): 로컬 우선 답변의 검색 결과. 시간·일 단위 요청 한도와 캐시가 있어요.
-- **SerpApi** (`search_store.py`, 2026-12-20): Perplexity Search API를 보완하는 fail-open 검색 제공자(`https://serpapi.com/search.json`, 설정된 검색 엔진 `serpapi_engine`). 기본 `serpapi_mode` `"fallback"`에서는 Perplexity 키가 없거나 실패하거나 결과가 비었을 때만 부르고, `"merge"`이면 두 결과를 URL 기준으로 합쳐요. `organic_results`를 기존 검색 결과 형식으로 바꿔 같은 캐시·저장소에 넣어요. HTTP 429·401·403·5xx, JSON `"error"`, 시간 초과, 네트워크 오류, 깨진 JSON, 키 없음은 조용히 무시하고, 401·403·429나 할당량·인증 오류 뒤에는 `serpapi_cooldown_s`(900초) 동안 메모리 쿨다운을 둬요. 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고 24시간마다 다시 읽으며, `gate.py`가 기동 때 미리 읽어요. 설정은 `serpapi_*` 9개예요. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md)의 "SerpApi 검색 제공자" 절을 보세요.
+- **복수의 검색엔진 failover** (`search_store.py`, 2026-12-20): Perplexity Search API를 보완하는 보조 검색 제공자(설정된 검색 엔진 `serpapi_engine`)로, 실패해도 답변을 막지 않아요(fail-open). 기본 `serpapi_mode` `"fallback"`에서는 Perplexity 키가 없거나 실패하거나 결과가 비었을 때만 부르고, `"merge"`이면 두 결과를 URL 기준으로 합쳐요. `organic_results`를 기존 검색 결과 형식으로 바꿔 같은 캐시·저장소에 넣어요. HTTP 429·401·403·5xx, JSON `"error"`, 시간 초과, 네트워크 오류, 깨진 JSON, 키 없음은 조용히 무시하고, 401·403·429나 할당량·인증 오류 뒤에는 `serpapi_cooldown_s`(900초) 동안 메모리 쿨다운을 둬요. 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고 24시간마다 다시 읽으며, `gate.py`가 기동 때 미리 읽어요. 설정은 `serpapi_*` 9개예요. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md)의 "SerpApi 검색 제공자" 절을 보세요.
 - **Decisions API** (`kb_answer.py`): 노트·검색 답변의 판정, 모델 `pplx-decider-v1.3`. 쓸 수 없을 때만 Gemma 4 12B IT 판정으로 돌아가요.
 - 둘은 저장소 밖 권한 600 파일의 같은 API 키를 써요. 밖으로 나가는 텍스트는 제한돼요([safety](safety.md)).
 
@@ -177,7 +177,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 | `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | 풀, relay | 모델별 사용률·쿨다운, 선택 기록, 코드 요청 로컬 대체 큐(분리 실행 풀이 남기면 relay가 DBOS 큐로 옮김), 마지막 루틴 전달 결과(상태 코드와 시각만), 실행별 전체 출력 |
 | `dbos_system.sqlite` | relay (`dbos_runtime.py`) | DBOS 워크플로·큐·단계 상태 |
 | `dbos_delivered.sqlite` | relay (`dbos_runtime.py`) | 중복 전송 방지 장부(WAL 모드): 후속 답변 게시, 전달, 로컬 대체 실행 |
-| `search-store/**` | relay, 페이지 작업 | Perplexity Search API·SerpApi 검색 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
+| `search-store/**` | relay, 페이지 작업 | Perplexity Search API·보조 검색 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
 | `knowledge/**` | 리서치 작업, 답변 루틴(`참조` 기록), `r2_notes.py` | 노트, 목차, 리서치 로그, 커서. BM25 검색용 로컬 캐시이며 객체 저장소와 맞춰요 |
@@ -185,7 +185,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 | `research/runs.jsonl`, `logs/`, `payloads/` | 리서치 작업 | 실행 기록(시작·끝·종료 코드·소요 시간, `r2_pulled` / `r2_pushed`), 전체 출력, 받은 웨이크 payload |
 
 ## 비밀 정보
-봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요. 객체 저장소 접근 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 메모리에만 1시간 두고, 저장소에 닿지 않으면 환경 변수나 권한 0600 로컬 파일을 써요. 값은 로그에 남기지 않아요. SerpApi 키도 같은 비밀 저장소에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고, 키가 들어간 요청 주소가 담길 수 있는 HTTP 예외 문자열은 기록하지 않아요.
+봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요. 객체 저장소 접근 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 메모리에만 1시간 두고, 저장소에 닿지 않으면 환경 변수나 권한 0600 로컬 파일을 써요. 값은 로그에 남기지 않아요. 보조 검색 제공자 키도 같은 비밀 저장소에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고, 키가 들어간 요청 주소가 담길 수 있는 HTTP 예외 문자열은 기록하지 않아요.
 
 ## 객체 저장소 노트 동기화 (`r2_notes.py`)
 2026-12-20부터 연구 노트를 S3 호환 객체 저장소(Cloudflare R2)와 맞춰요. 추가 패키지 없이 표준 라이브러리와 `requests`로 AWS SigV4를 서명해요(`region="auto"`, `service="s3"`, 경로 방식). 계정·버킷·저장소 이름은 설정에만 두고 문서에는 `<account-id>`, `<bucket>`, `<vault-name>`처럼 적어요.

@@ -11,9 +11,9 @@ discord-relay/                  # project layout (relative paths)
 ├─ relay.py                     # Discord gateway client, signal detection, batching, webhook POST, queue loop
 ├─ gate.py                      # decide(): rules + FrogNano-4B-2609 + Gemma 4 12B IT decisions
 ├─ kb.py / kb_answer.py         # note retrieval (BM25 + distinctive-name rule) / note-based answer generation, rule checks and judge
-├─ local_first.py               # local-first answers: note + Perplexity Search API and SerpApi results + page passages -> kb_answer
+├─ local_first.py               # local-first answers: note + Perplexity Search API and auxiliary search results + page passages -> kb_answer
 ├─ request_intent.py            # one-sentence request-intent summary (FrogNano-4B-2609) -> reference in the note-answer prompt (2026-12-19)
-├─ search_store.py              # Perplexity Search API and SerpApi (fail-open) client, accumulated search store, query cache and request caps
+├─ search_store.py              # Perplexity Search API and auxiliary search (multi-search-engine failover) client, accumulated search store, query cache and request caps
 ├─ page_markdown.py             # result pages -> Markdown (MarkItDown), background conversion (requested by the DBOS queue), top-3 prefetch
 ├─ loop_watch.py                # event-loop / process stall logging
 ├─ research_gate.py             # research wake decisions and starting the research job
@@ -47,7 +47,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ test_dbos_runtime.py         # offline tests for the DBOS durable pipelines (2026-12-20)
 ├─ test_schemas.py              # offline tests for the msgspec schema validation (2026-12-20)
 ├─ test_r2_notes.py             # offline unit tests for object-storage note sync (2026-12-20)
-├─ test_serpapi_search.py       # offline unit tests for fail-open SerpApi search (2026-12-20)
+├─ test_serpapi_search.py       # offline unit tests for multi-search-engine failover (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS state, duplicate-send ledger (runtime, not in the repository)
 └─ tmp/                         # test and evaluation scripts
 local-llm/
@@ -91,11 +91,11 @@ It rereads `gate_config.json` when its mtime changes (no restart needed). For th
 Per-topic Markdown notes built up by the research jobs (supplementary frontier model), plus `INDEX.md`. Local `knowledge/` is the fast on-disk cache for BM25 retrieval, and the same notes are kept in sync with S3-compatible object storage (Cloudflare R2). For details, see [knowledge-and-research](knowledge-and-research.en.md).
 
 ### Local-first answers, search and page text (`local_first.py`, `search_store.py`, `page_markdown.py`)
-`local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API and SerpApi (fail-open) search results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. The conversion of pending pages by `page_markdown.py` is run in a separate process by the DBOS queue; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
+`local_first.py` gathers the evidence for a local answer: the best note excerpt (900 characters), Perplexity Search API and auxiliary search (multi-search-engine failover) results (up to 3 queries written by FrogNano-4B-2609, stored and cached in `search-store/`) and passages from the top result pages converted with MarkItDown (the top 3 pages are prefetched before answering, for at most 9 s). It then calls `kb_answer.try_answer`, where Gemma 4 12B IT writes the answer and the rule checks and the judge run. The conversion of pending pages by `page_markdown.py` is run in a separate process by the DBOS queue; it pauses while an answer is being built (`search-store/answer.busy`). Details: [knowledge-and-research](knowledge-and-research.en.md).
 
-### External APIs (Perplexity, SerpApi)
+### External APIs (Perplexity, multi-search-engine failover)
 - **Search API** (`search_store.py`): search results for local-first answers, with hourly and daily request caps and a cache.
-- **SerpApi** (`search_store.py`, 2026-12-20): a fail-open search provider (`https://serpapi.com/search.json`, configured search engine `serpapi_engine`) that backs up the Perplexity Search API. With the default `serpapi_mode` `"fallback"` it is called only when there is no Perplexity key, the call fails or it returns no results; with `"merge"` the two result lists are merged by URL. `organic_results` are converted to the existing search result format and kept in the same cache and store. HTTP 429, 401, 403 or 5xx, a JSON `"error"`, timeouts, network errors, malformed JSON or a missing key are silently ignored, and after a 401, 403 or 429 or a quota or authentication error an in-memory cooldown of `serpapi_cooldown_s` (900 s) applies. The key is read from a cloud secret store (Key Vault), kept in the mode-0600 file `~/.config/discord-relay/serpapi.key` outside the repository and in memory, re-read every 24 hours, and preloaded by `gate.py` on startup. There are 9 `serpapi_*` settings. Details: "SerpApi search provider" in [knowledge-and-research](knowledge-and-research.en.md).
+- **Multi-search-engine failover** (`search_store.py`, 2026-12-20): a fail-open auxiliary search provider (configured search engine `serpapi_engine`) that backs up the Perplexity Search API. With the default `serpapi_mode` `"fallback"` it is called only when there is no Perplexity key, the call fails or it returns no results; with `"merge"` the two result lists are merged by URL. `organic_results` are converted to the existing search result format and kept in the same cache and store. HTTP 429, 401, 403 or 5xx, a JSON `"error"`, timeouts, network errors, malformed JSON or a missing key are silently ignored, and after a 401, 403 or 429 or a quota or authentication error an in-memory cooldown of `serpapi_cooldown_s` (900 s) applies. The key is read from a cloud secret store (Key Vault), kept in the mode-0600 file `~/.config/discord-relay/serpapi.key` outside the repository and in memory, re-read every 24 hours, and preloaded by `gate.py` on startup. There are 9 `serpapi_*` settings. Details: "SerpApi search provider" in [knowledge-and-research](knowledge-and-research.en.md).
 - **Decisions API** (`kb_answer.py`): the judge for note and search answers, model `pplx-decider-v1.3`. The Gemma 4 12B IT judge takes over only when it is unusable.
 - Both use the same API key from a mode-600 file outside the repository. The text that leaves the box is limited ([safety](safety.en.md)).
 
@@ -177,7 +177,7 @@ Checks the relay process and heartbeat every 30 seconds. If the process is gone 
 | `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | pool, relay | usage and cooldown per model, selection records, local fallback queue for code requests (rows left by the detached pool are moved into the DBOS queue by relay), last routine hand-off result (status code and time only), full output per run |
 | `dbos_system.sqlite` | relay (`dbos_runtime.py`) | DBOS workflow, queue and step state |
 | `dbos_delivered.sqlite` | relay (`dbos_runtime.py`) | duplicate-send ledger (WAL mode): follow-up posts, forwards, local fallback runs |
-| `search-store/**` | relay, page worker | Perplexity Search API and SerpApi results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
+| `search-store/**` | relay, page worker | Perplexity Search API and auxiliary search results (`store.sqlite3`, `searches.jsonl`), converted pages (`pages/`), `answer.busy` marker |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | interjection cooldown, poller position, notice state |
 | `heartbeat` | relay | liveness signal read by the watchdog |
 | `knowledge/**` | research jobs, answer routine (`참조` entries), `r2_notes.py` | notes, index, research log, read positions. Local BM25 cache, kept in sync with object storage |
@@ -185,7 +185,7 @@ Checks the relay process and heartbeat every 30 seconds. If the process is gone 
 | `research/runs.jsonl`, `logs/`, `payloads/` | research jobs | run records (start, end, exit code, duration, `r2_pulled` / `r2_pushed`), full output, received wake payloads |
 
 ## Secrets
-The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes. Object-storage access keys are read from a cloud secret store (Key Vault) and kept in memory only for 1 hour; if the store cannot be reached, environment variables or a mode-0600 local file are used. The values are never logged. The SerpApi key is read from the same secret store and kept in the mode-0600 file `~/.config/discord-relay/serpapi.key` outside the repository and in memory; HTTP exception strings, which can contain the request URL with the key, are not recorded.
+The bot token and webhook secrets are passed only through **environment variables** (plus one file with mode 600), and are never written to configuration or logs on disk. Logs record only status codes. Object-storage access keys are read from a cloud secret store (Key Vault) and kept in memory only for 1 hour; if the store cannot be reached, environment variables or a mode-0600 local file are used. The values are never logged. The auxiliary search provider key is read from the same secret store and kept in the mode-0600 file `~/.config/discord-relay/serpapi.key` outside the repository and in memory; HTTP exception strings, which can contain the request URL with the key, are not recorded.
 
 ## Object storage note sync (`r2_notes.py`)
 Since 2026-12-20, research notes are kept in sync with S3-compatible object storage (Cloudflare R2). Signing uses AWS SigV4 (`region="auto"`, `service="s3"`, path-style) with the standard library and `requests`, and no extra package. Account, bucket and vault names live only in configuration; this document uses placeholders such as `<account-id>`, `<bucket>` and `<vault-name>`.
