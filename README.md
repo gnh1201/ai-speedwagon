@@ -105,7 +105,7 @@ Local models are named as they are; the hosted side is described generically.
 
 ## 범위 / Scope
 
-- **Chat Completions 호환 HTTP API와 Cloudflare Tunnel:** `api_server.py`가 `127.0.0.1:8093`에서 `GET /health`(비인증), `GET /v1/models`, `POST /v1/chat/completions`(논스트리밍·SSE 스트리밍, Bearer 인증)을 제공해요. `speedwagon`(로컬 BM25 지식 노트 발췌 + Gemma 4 12B IT), `gemma-4-12b-it`, `frognano-4b-2609` 모델을 지원하고, `cloudflared` 터널(`--protocol http2`, `--token-file`)로 공개 HTTPS 호스트에 연결해요. 복원 시 저장소 밖 권한 `0600` 파일인 `~/.config/discord-relay/api.key`(API 키)와 `~/.config/discord-relay/cloudflared-<name>.token`(터널 토큰)을 배치하면 돼요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)와 [docs/operations.md](docs/operations.md)를 보세요.
+- **Chat Completions 호환 HTTP API와 Cloudflare Tunnel:** `api_server.py`가 `127.0.0.1:8093`에서 `GET /health`(비인증), `GET /v1/models`, `POST /v1/chat/completions`(논스트리밍·SSE 스트리밍, Bearer 인증)을 제공해요. `speedwagon`(로컬 BM25 지식 노트 발췌와 필요 시 웹 검색 결과 + Gemma 4 12B IT), `gemma-4-12b-it`, `frognano-4b-2609` 모델을 지원하고, `cloudflared` 터널(`--protocol http2`, `--token-file`)로 공개 HTTPS 호스트에 연결해요. 복원 시 저장소 밖 권한 `0600` 파일인 `~/.config/discord-relay/api.key`(API 키)와 `~/.config/discord-relay/cloudflared-<name>.token`(터널 토큰)을 배치하면 돼요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)와 [docs/operations.md](docs/operations.md)를 보세요.
 
 이 저장소에는 소스 코드, 토큰, 웹훅 주소, 서버·사용자 식별자, 대화 원문, 실제 지식 노트 내용이 들어 있지 않아요.
 No source, secrets, webhook URLs, IDs, chat logs or note contents are included.

@@ -194,7 +194,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 248 valid configuration keys, unknown keys rejected
+    +GateConfig 251 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -217,6 +217,7 @@ classDiagram
     +handle_models() list models
     +handle_chat_completions() chat completions & SSE streaming
     +KeyLoader() 0600 key file check & hot-reload
+    +gather_web_search() FrogNano search decision, search_store lookup, result block
   }
   class r2_notes_py {
     <<r2_notes.py>>
@@ -235,6 +236,7 @@ classDiagram
   research_queue_py --> schemas_py : validate JSONL rows
   api_server_py --> schemas_py : gate_config.json
   api_server_py --> kb_py : build_brief
+  api_server_py ..> search_store_py : search (speedwagon, when notes are insufficient)
   gate_py --> schemas_py : validate gate_config.json
   search_store_py --> schemas_py : validate gate_config.json
   selfmod_py ..> schemas_py : validate gate_config.json
