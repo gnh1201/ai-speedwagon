@@ -25,6 +25,8 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ interject.py                 # 끼어들기 판단 (FrogNano-4B-2609, 프롬프트는 interject_prompt_d.txt)
 ├─ lang.py                      # 답변 언어 판정(영어 메시지 → 영어 답변), 모델 호출 없음
 ├─ doc_attach.py                # 문서 첨부를 MarkItDown으로 변환해 로컬 답변 경로에 넘김
+├─ image_local.py               # 이미지 첨부를 로컬 Gemma 4 12B IT로 먼저 답함, 실패하면 프론티어 쪽 (2026-12-20)
+├─ audio_local.py               # 오디오 첨부·음성 메시지를 로컬 Gemma 4 12B IT로 먼저 답함, 실패하면 프론티어 쪽 (2026-12-20)
 ├─ deep_research.py             # 심층 조사 요청 인식, 모델 호출 없음
 ├─ selfmod.py                   # 소유자의 봇 수정 요청 실행: git 기준 커밋 기록, 검증 뒤 커밋·푸시, 실패 시 git 되돌림 (2026-12-19)
 ├─ prefilter.py                 # 기술 신호 정규식
@@ -33,7 +35,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ reply_origin.py              # 답변 출처 기록(프론티어/로컬, 코드 요청 여부) 저장·조회, 최대 300건
 ├─ routine_webhook.py           # 답변 루틴 웹훅 호출과 마지막 결과 기록 (비밀은 환경 변수에서만)
 ├─ frontier/                    # 보조 프론티어 모델 풀: pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
-├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
+├─ history.py, typing_indicator.py, typing_loop.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ watchdog-routine-check.py    # 워치독 루틴의 점검 스크립트, 직전 실행 뒤 180초 안의 중복 실행은 건너뜀
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # 핫 리로드 설정 (schemas.py의 GateConfig로 검증)
@@ -56,7 +58,7 @@ local-llm/
 discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_messages, message_content, dm_messages).
 - 메시지마다 **신호**를 판정하고, 일반 대화는 채널별로 **배치**로 모아요(조용해진 뒤 45초, 기술 신호가 있으면 20초 / 15개 / 4분 중 먼저 오는 것).
 - 멘션·봇 메시지에 대한 답장은 배치를 거치지 않고 **즉시** 처리해요.
-- 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 보조 프론티어 모델이 이 경로의 이미지를 직접 열어 봐요.
+- 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 직접 호출·후속이면 로컬 Gemma 4 12B IT가 이 이미지를 먼저 보고 답하고, 실패했을 때 보조 프론티어 모델이 이 경로의 이미지를 직접 열어 봐요. 오디오 첨부(음성 메시지 포함)는 미리 내려받지 않고, 로컬 오디오 처리(`audio_local.py`)가 필요할 때 CDN에서 받아 `ffmpeg`로 16 kHz 모노 WAV로 바꿔요.
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
 - DBOS 기동: `main()`이 같은 asyncio 루프에서 `DBOS.launch()`를 불러 영속 백그라운드 큐를 띄워요(아래 "영속 백그라운드 파이프라인" 절).
 - 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초마다 대기·완료·타임아웃 항목을 찾아 DBOS 워크플로에 넣음), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 `frontier/local-fallback-queue.jsonl`의 항목을 DBOS 큐로 옮김), 페이지 변환 주기 루프(`page_markdown_poll_loop`, DBOS 페이지 변환 워크플로를 넣음).
@@ -138,6 +140,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 - `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.
 - `history.py` — 채널 최근 메시지 조회(첨부 포함).
 - `typing_indicator.py` — 처리 중 "입력 중" 표시.
+- `typing_loop.py` — 로컬 모델이 직접 호출(direct)이나 bot-followup 메시지를 처리하는 동안 relay 안에서 "입력 중" 표시를 약 8초마다 새로 보내요. 채널별 참조 수로 관리해서 같은 채널의 메시지 처리가 모두 끝나야 꺼지고, FORWARD로 넘어가면 기존 `typing_indicator.py`가 이어받아요.
 - `usage_notice.py` — 답변 루틴이 15분 넘게 응답하지 못한 직접 호출에 "지금은 응답할 수 없는 상태예요."라고만 알려요(모델 없음). gate가 일부러 건너뛴 메시지는 제외해요.
 - `repo_scope.py` — 요청된 레포가 운영자가 관리하는 레포인지(그리고 보관 상태가 아닌지) 확인해요.
 - `coauthor.py` — PR 커밋에 요청자를 공동 작성자로 남기는 트레일러를 만들어요.

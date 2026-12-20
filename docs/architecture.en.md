@@ -25,6 +25,8 @@ discord-relay/                  # project layout (relative paths)
 ├─ interject.py                 # interjection decision (FrogNano-4B-2609, prompt in interject_prompt_d.txt)
 ├─ lang.py                      # reply-language check (English message -> English reply), no model call
 ├─ doc_attach.py                # converts document attachments with MarkItDown for the local answer path
+├─ image_local.py               # answers image attachments with the local Gemma 4 12B IT first, frontier side on failure (2026-12-20)
+├─ audio_local.py               # answers audio attachments and voice messages with the local Gemma 4 12B IT first, frontier side on failure (2026-12-20)
 ├─ deep_research.py             # deep research request detection, no model call
 ├─ selfmod.py                   # runs the owner's bot-change requests: records the git base commit, commits and pushes after verification, git rollback on failure (2026-12-19)
 ├─ prefilter.py                 # regexes for technical signals
@@ -33,7 +35,7 @@ discord-relay/                  # project layout (relative paths)
 ├─ reply_origin.py              # origin record (frontier / local, code request or not): store and lookup, at most 300 entries
 ├─ routine_webhook.py           # answer routine webhook POST and last-result record (secret only from the environment)
 ├─ frontier/                    # supplementary frontier model pool: pool.py, local_fallback.py, usage.json, dispatch-log.jsonl, local-fallback-queue.jsonl, logs/
-├─ history.py, typing_indicator.py, usage_notice.py, repo_scope.py, coauthor.py
+├─ history.py, typing_indicator.py, typing_loop.py, usage_notice.py, repo_scope.py, coauthor.py
 ├─ watchdog-routine-check.py    # check script of the watchdog routine; skips a duplicate run within 180 s of the previous one
 ├─ start.sh, watchdog.sh, keepawake.sh
 ├─ gate_config.json             # hot-reloaded configuration (validated by GateConfig in schemas.py)
@@ -56,7 +58,7 @@ local-llm/
 A discord.py gateway client (intents: guilds, guild_messages, message_content, dm_messages).
 - Detects the **signals** of every message and collects ordinary conversation into per-channel **batches** (whichever comes first: 45 s of quiet, or 20 s when the batch has technical signals; 15 messages; 4 minutes).
 - Mentions and replies to bot messages skip batching and are processed **immediately**.
-- Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). The supplementary frontier models open the images at these paths themselves.
+- Image attachments are downloaded just before a wake, and their local paths are added to the payload (at most 4 per message, 10 MB each, kept for 24 hours). For a direct call or follow-up the local Gemma 4 12B IT looks at these images and answers first; only when that fails do the supplementary frontier models open the images at these paths themselves. Audio attachments (including voice messages) are not downloaded in advance; the local audio path (`audio_local.py`) fetches them from the CDN when needed and converts them to 16 kHz mono WAV with `ffmpeg`.
 - Every wake goes through `gated_post` → gate. Gate errors and timeouts simply forward the wake (fail-open).
 - DBOS start: `main()` calls `DBOS.launch()` on the same asyncio loop to start the durable background queues (see "Durable background pipelines" below).
 - Background loops: research signal loop, research queue loop (every 15 s it looks for pending, completed and timed-out items and enqueues DBOS workflows), image cleanup, heartbeat writing, code-request local fallback loop (`local_fallback_loop`, every 5 s it moves rows from `frontier/local-fallback-queue.jsonl` into the DBOS queue), page conversion poll loop (`page_markdown_poll_loop`, enqueues the DBOS page conversion workflow).
@@ -138,6 +140,7 @@ Every 30 seconds it checks the relay process and its heartbeat. If the process i
 - `reply.py` — posts replies. It skips if the message was already answered (duplicate) or if, without `--direct`, it posted in the same channel within the last 120 seconds. Only user mentions are allowed; `@everyone`, `@here` and role mentions are blocked. The author of the replied-to message is not notified.
 - `history.py` — fetches recent channel messages (including attachments).
 - `typing_indicator.py` — shows the "typing" indicator while processing.
+- `typing_loop.py` — while local models process a direct call or a bot-followup message, the relay itself refreshes the "typing" indicator about every 8 seconds. It is reference counted per channel, so it stops only when every message being processed in that channel is done, and when the message is forwarded the existing `typing_indicator.py` takes over.
 - `usage_notice.py` — for direct calls that the answer routine couldn't respond to for more than 15 minutes, it only says "지금은 응답할 수 없는 상태예요." ("I can't respond right now.") (no model involved). Messages that gate skipped on purpose are excluded.
 - `repo_scope.py` — checks whether the requested repo is one the operator maintains (and is not archived).
 - `coauthor.py` — builds the trailer that records the requester as a co-author on PR commits.
