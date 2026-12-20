@@ -47,6 +47,7 @@ flowchart LR
   H[45분 주기 리서치 갱신 작업] --> RR
   RR --> K[(knowledge/ 노트)]
   K --> G
+  K <--> O[(Cloudflare R2<br/>객체 저장소)]
   RR -->|research-done| R
   R -->|노트로 후속 답변| P
   F[FrogNano-4B-2609 :8091] <--> G
@@ -84,6 +85,7 @@ flowchart LR
 - **로컬 우선:** 작업 요청만 루틴이 답하고, 나머지는 Gemma 4 12B IT가 노트 + Perplexity Search API 결과(축적 저장소)로 답해요.
 - **영속 백그라운드 파이프라인은 DBOS:** 2026-12-20부터 리서치 대기열의 트리거·후속 답변·타임아웃 전달, 코드 요청의 로컬 대체, 페이지 본문 변환은 relay와 같은 이벤트 루프에서 도는 DBOS 3.9.0(SQLite 모드)의 영속 큐로 실행돼요. relay가 재시작되면 끝난 단계(예: Gemma 4 12B IT 후속 답변 생성)는 저장된 결과를 다시 쓰고, 중복 전송은 별도 장부(`dbos_delivered.sqlite`)로 막아요. 실시간 수신·게이트, llama.cpp 직접 호출, 분리 실행 프로세스와 워치독은 그대로 둬요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "영속 백그라운드 파이프라인" 절을 보세요.
 - **설정 스키마는 msgspec:** 2026-12-20부터 `gate_config.json`은 msgspec 0.23.0 구조체(`schemas.py`)로 읽는 시점에 검증해요. 키 이름 오타, 타입 오류, 깨진 JSON이 있으면 오류를 기록하고 마지막으로 정상 읽은 설정을 유지해요. 같은 모듈이 DBOS 워크플로 페이로드와 JSONL 대기열 레코드도 검증해요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "설정·페이로드 스키마 검증" 절을 보세요.
+- **연구 노트는 객체 저장소와 맞춰요:** 로컬 `knowledge/`는 BM25 검색용 디스크 캐시로 두고, `r2_notes.py`가 S3 호환 객체 저장소(Cloudflare R2)의 `knowledge/` 접두사와 노트를 맞춰요. relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 받아 오고, 리서치 작업은 실행 전에 받고 끝난 뒤 올려요. 저장소에 닿지 않아도 relay·검색·리서치는 멈추지 않아요. 자세한 내용은 [docs/knowledge-and-research.md](docs/knowledge-and-research.md)의 "객체 저장소 동기화" 절을 보세요.
 
 ## 문서 / Docs
 

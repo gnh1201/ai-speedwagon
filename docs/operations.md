@@ -14,7 +14,8 @@ tail -f relay.log
 
 - **relay만 재시작:** relay.py 프로세스만 종료하면 워치독이 약 30–50초 안에 같은 환경으로 다시 띄워요.
 - **전체 재시작:** 워치독과 relay를 모두 종료한 뒤 `./start.sh`.
-- 박스가 교체·재부팅되어 워치독이 사라졌다면 환경 변수가 있는 셸에서 `./start.sh`를 다시 실행해요.
+- 박스가 교체·재부팅되어 워치독이 사라졌다면 환경 변수가 있는 셸에서 `./start.sh`를 다시 실행해요. relay가 뜨면 객체 저장소에서 연구 노트를 백그라운드로 받아 로컬 `knowledge/`를 되돌려요(`r2_notes.py`, fail-open).
+- 노트 동기화 상태와 수동 실행: `python3 r2_notes.py status|pull|push|sync`.
 - 설정(`gate_config.json`)은 **핫 리로드**라서 대부분 재시작이 필요 없어요.
 - 파이썬 가상환경은 `python3 -m venv venv && venv/bin/pip install discord.py requests`로 다시 만들 수 있어요. 페이지 변환에는 PDF를 지원하는 MarkItDown도 필요해요(`page_markdown.py`). 필요한 패키지는 `requirements.txt`에 버전을 고정해 두었고, 가상환경이 없거나 깨졌으면 봇을 띄울 때 `ensure-env.sh`가 자동으로 다시 만들어요. Perplexity API 키는 권한 600 파일에서 읽어요.
 
@@ -33,13 +34,13 @@ tail -f relay.log
 
 | 파일 | 내용 |
 |---|---|
-| `relay.log` (순환), `relay.stdout`, `watchdog.log` | 프로세스 로그. 서버 식별자와 이름이 줄에 찍혀요. `loop-lag`·`process-pause` 경고도 여기에 남아요 |
+| `relay.log` (순환), `relay.stdout`, `watchdog.log` | 프로세스 로그. 서버 식별자와 이름이 줄에 찍혀요. `loop-lag`·`process-pause` 경고와 기동 때 노트 받기(`r2_notes`) 결과도 여기에 남아요 |
 | `gate-log.jsonl` | 판단 한 건당 한 줄: kind, 결정, 이유, 라벨, `work_type`(라벨·출처·시간·검색어), `notes`(파일·점수·의도·judge), `local_first`(검색, 결과 수, 페이지 미리 처리, `gen_s`·`judge_s`·`judge_mode`), `reply_ref`, `effective_text`, `intent_hint`(FrogNano-4B-2609의 요청 의도 요약과 걸린 시간, 또는 실패 이유), 서버. `judge_mode`는 `decisions` 또는 `gemma-fallback:<이유>`예요 |
 | `research-queue-log.jsonl` | enqueue, trigger, answered, forwarded, skipped_already_answered 등 |
 | `research-gate-log.jsonl`, `name-call-log.jsonl`, `brief-log.jsonl` | 리서치 웨이크 판단, 이름 호출 판단(모델 실패 시 RULE_YES/RULE_NO), 브리프 기록 |
 | `interject-log.jsonl` | 끼어들기 판단 한 건당 한 줄: P(INTERJECT), 결정, 규칙이었다면의 결정, 대체 이유, 지연 |
 | `search-store/` | Perplexity Search API 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), 답변 중 백그라운드 작업을 멈추는 `answer.busy` 표식 |
-| `research/runs.jsonl`, `logs/`, `scheduler.log` | 리서치 작업(보조 프론티어 모델) 실행 기록: start/end/skip, 종료 코드, 소요 시간, 시간 초과 여부, 추가된 완료 줄 수 / 실행별 전체 출력 / 정기 실행 스크립트 출력 |
+| `research/runs.jsonl`, `logs/`, `scheduler.log` | 리서치 작업(보조 프론티어 모델) 실행 기록: start/end/skip, 종료 코드, 소요 시간, 시간 초과 여부, 추가된 완료 줄 수, `r2_pulled` / `r2_pushed` / 실행별 전체 출력 / 정기 실행 스크립트 출력 |
 | `frontier/` | 풀 기록: `usage.json`(모델별 사용률·쿨다운), `dispatch-log.jsonl`(선택·건너뜀·대체 경로 이유), `local-fallback-queue.jsonl`(코드 요청 로컬 대체 큐), `routine-state.json`(마지막 루틴 전달 결과), `logs/`(실행별 전체 출력) |
 | `reply-origin.json` | 사용자 메시지를 프론티어 쪽이 답했는지 로컬이 답했는지와 코드 요청 여부의 기록(최대 300건, 후속 상속용). 본문은 저장하지 않아요 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
@@ -87,6 +88,7 @@ tail -f relay.log
 | `ack_sched_test67.py` | 대기열 확인 답글 문구 선택·인식, 중복 항목은 확인 답글 없음, 정기 리서치 간격 읽기(모두 모의, 모델·디스코드 호출 없음) |
 | `test_dbos_runtime.py` (프로젝트 루트) | DBOS 영속 파이프라인: 리서치 후속 답변·로컬 대체·페이지 변환 전체 흐름, 재시작 뒤 끝난 모델 단계를 다시 실행하지 않는 복구, 중복 전송 차단, 타임아웃 재시도, `concurrency=1` 직렬화 (7개, 임시 SQLite, 모델·디스코드 호출 없음) |
 | `test_schemas.py` (프로젝트 루트) | msgspec 스키마 검증: 라이브 `gate_config.json` 통과와 파일과 같은 사전 반환, 오타 키일 때 마지막 정상 설정 유지와 수정 시각마다 한 번 기록, 타입 오류 거부·처음 기동 시 기본값 대체·깨진 JSON, DBOS 페이로드 검증·거부, JSONL 대기열 행 검증과 예전 행 호환 (5개, 임시 파일, 모델·디스코드 호출 없음) |
+| `test_r2_notes.py` (프로젝트 루트) | 객체 저장소 노트 동기화: 경로 검사, SigV4 서명, pull/push/sync 수렴, fail-open, 0600 강제, 리서치 워커의 `R2_` 환경 변수 제거 (8개, 임시 폴더, 네트워크·모델·디스코드 호출 없음) |
 
 작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
 
@@ -137,6 +139,7 @@ tail -f relay.log
 | `forward_backend`, `pool_engines`, `pool_*` | FORWARD를 풀 대신 곧바로 루틴 웹훅으로(`routine`) / 풀에서 모델 하나 빼기 / 선택·대기·시간 제한 값(아래 보조 프론티어 모델 풀 절) |
 | `frognano_intent_to_gemma`, `frognano_intent_timeout_s`, `frognano_intent_max_tokens`, `frognano_intent_lock_s` | 로컬 답변 전에 FrogNano-4B-2609가 요청 의도를 한 문장으로 요약해 Gemma 4 12B IT에 노트와 함께 참고로 넘기기(기본 켜짐, false면 노트만) / 시간 제한(12초) / 최대 토큰(40) / FrogNano-4B-2609 잠금 대기(3초). 실패하면 노트만으로 답해요 (2026-12-19) |
 | `research_queue_post_ack`, `research_queue_ack_interject`, `research_queue_ack_texts`, `research_scheduled_interval_s` | 대기열 확인 답글 켜기·끄기 / 끼어들기에도 확인 답글(기본 false) / 확인 답글 문구 14개 목록 / 정기 리서치 간격(초, 2700, 매 회 다시 읽음) |
+| `r2_notes_enabled`, `r2_account_id`, `r2_bucket`, `r2_prefix`, `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s` | 객체 저장소 노트 동기화 켜기(false면 로컬 `knowledge/`만 씀) / 계정·버킷·접두사·비밀 저장소 이름(값은 문서에 두지 않음) / 요청 제한 시간(20초) |
 
 Gemma 4 12B IT 서버 끄기: 표식 파일을 만들고 8092 서버를 종료해요. 그 사이 노트 답변·잡담 답변은 FORWARD로 가요.
 
@@ -183,6 +186,7 @@ Git으로 옮기기 전의 백업 번호로 남긴 변경은 코드 저장소를
 | 2026-12-20 · msgspec 스키마 검증 | `msgspec==0.23.0`을 추가하고 `schemas.py`로 `gate_config.json`과 모듈 사이 JSON을 검증함. `GateConfig`(유효한 키 191개, 모르는 키 거부)가 키 오타·타입 오류·깨진 JSON을 읽는 시점에 잡고, 오류는 파일 수정 시각마다 한 번 기록하며 마지막으로 정상 읽은 설정(처음 기동이면 모듈 기본값)을 유지함. 돌려주는 값은 파일에 있는 키만 담은 보통 사전이라 호출하는 쪽의 기본값은 그대로 동작함. `gate.config()`, `search_store.cfg()`(`page_markdown` 포함), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py`, `watchdog-routine-check.py`에 연결함. DBOS 워크플로 페이로드 다섯 개는 큐에 넣을 때 엄격하게 검증하되 맞지 않으면 경고만 남기고 넘겨 답변을 버리지 않음. JSONL 대기열 레코드(`ResearchQueueItem`, `ResearchDoneRow`, `LocalFallbackItem`)는 예전 행과의 호환을 위해 추가 필드를 허용하고 깨진 행은 건너뜀. msgspec이 없는 시스템 `python3`로 도는 분리 실행 스크립트는 표준 `json`으로 읽음. 테스트 `test_schemas.py` 5개 통과 ([architecture](architecture.md)의 "설정·페이로드 스키마 검증" 절) |
 | 2026-12-20 · 로컬 멀티모달(이미지·오디오) | 직접 호출·후속의 이미지 첨부와 오디오 첨부(음성 메시지 포함)를 멀티모달 프로젝터를 올린 로컬 Gemma 4 12B IT(:8092)가 먼저 보고 듣고 답함. 실패하거나 도구 작업 요청이면 보조 프론티어 모델 풀, 그다음 답변 루틴으로 넘어감. 새 모듈 `image_local.py`, `audio_local.py`, 설정 `local_image_*`·`local_audio_*`, 테스트 `test_image_local.py`·`test_audio_local.py`. 같은 날 로컬 모델 처리 중 "입력 중" 표시(`typing_loop.py`)와 `/swapfile` 자동 켜기(`ensure-env.sh`)도 추가함 |
 | 2026-12-20 · 로컬 멀티미디어 통합(이미지·오디오·비디오) | `media_local.py`가 디스코드 이미지, 오디오(음성 메시지 포함), 비디오 첨부의 로컬 이해를 한곳에서 맡아, `--mmproj`로 기동하고 비전·오디오 입력을 켠 로컬 Gemma 4 12B IT(:8092)에 한 번의 멀티모달 호출로 보냄. `image_local.py`와 `audio_local.py`는 `media_local.py`를 다시 내보내는 얇은 호환 모듈로 남음. 적용 대상은 봇을 부르는 실시간 메시지(`direct` / `bot-followup`)와 답장·멘션만 있는 답장이 가리키는 메시지이고, 로컬 처리 동안 참조 수로 관리하는 "입력 중" 표시를 유지함. 실패하면 `(None, info)`를 돌려주고 `gate.py`가 보조 프론티어 모델 풀, 그다음 루틴으로 넘김. 도구 작업이 필요한 요청은 예전처럼 프론티어 쪽. 설정 `local_media_enabled`와 형식별 `local_image_*`·`local_audio_*`·`local_video_*`는 `schemas.py`의 msgspec이 검증하고 재시작 없이 핫 리로드됨 |
+| 2026-12-20 · 객체 저장소 노트 동기화 | 연구 노트(`knowledge/`)를 S3 호환 객체 저장소(Cloudflare R2)와 맞춤. 새 모듈 `r2_notes.py`는 추가 패키지 없이 AWS SigV4로 서명하고, 로컬 `knowledge/`는 BM25 검색 캐시로 둠. 접근 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 메모리에만 1시간 두고, 실패하면 5분 뒤 다시 시도하며, 환경 변수나 권한 0600 로컬 파일로 대체함. relay는 기동 때 백그라운드로 `pull()`하고, 리서치 작업은 실행 전 `pull()`·실행 뒤 `push()`하며 `runs.jsonl`에 `r2_pulled` / `r2_pushed`를 남김. MD5 ETag 비교, 원격이 더 새로울 때만 받기, 원자적 파일 교체, `.r2-sync.lock`, 점 파일·경로 탈출 건너뛰기, fail-open. `ensure-env.sh`는 `knowledge/` 폴더를 만듦. 설정 `r2_notes_enabled`와 `r2_*`는 `schemas.py`가 검증함. 테스트 `test_r2_notes.py` 8개. 롤백: `r2_notes_enabled`를 false로 |
 
 ### 최근 변경 설명
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -231,6 +235,7 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 - 일부 잡담 테스트는 실행마다 결과가 달라요(실패해도 FORWARD 쪽이라 안전).
 - 추가 서버의 채널은 REST 폴백이 한 번 본 뒤에야 폴링해요.
 - 사용량 안내 스크립트와 공동 작성자 조회는 메인 서버 전용이에요.
+- 객체 저장소에 닿지 않거나 자격 증명이 없으면 노트 동기화는 건너뛰고, 로컬 `knowledge/`로 검색과 리서치를 계속해요. 한쪽에서 지운 노트는 다른 쪽에서 자동으로 지워지지 않아요.
 
 ## 보조 프론티어 모델 풀
 - **세 개의 보조 프론티어 모델:** 이 서버에서 헤드리스로 도는 보조 프론티어 모델이 세 개예요. `frontier/pool.py`가 그때그때 여유가 있는 쪽을 골라 일을 맡겨요.
@@ -265,7 +270,7 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 ### 수정 보고와 비밀값
 
 - **보고:** 수정이 끝나면 러너가 `selfmod_report: true` 페이로드를 루틴으로 보내요. 루틴은 diff(`changes.diff`, 권한 0600)를 읽고 `knowledge/bot-changes.md`에 기록을 남긴 뒤 이 문서(한국어·영어)를 갱신하고 푸시해요. 결과는 `selfmod.log_file`에 `docs-updated` 또는 `docs-skipped`로 남아요.
-- **비밀값:** 웹훅 비밀값은 클라우드 비밀 저장소(Key Vault)에 있고, 릴레이는 로그인된 CLI로 읽어 메모리에만 둬요. 값은 로그나 파일에 남기지 않아요.
+- **비밀값:** 웹훅 비밀값은 클라우드 비밀 저장소(Key Vault)에 있고, 릴레이는 로그인된 CLI로 읽어 메모리에만 둬요. 값은 로그나 파일에 남기지 않아요. 객체 저장소 접근 키도 같은 저장소에서 읽고 메모리에만 둬요.
 
 ### 재시작 후 환경 복원
 
@@ -277,4 +282,5 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 - **클라우드 CLI:** 홈 폴더 가상환경(`~/.local/az-venv`)에 설치해 두고 `/usr/local/bin` 링크를 복원해요. 가상환경 자체가 없으면 다시 설치해요. 로그인 정보는 홈 폴더에 남아서 다시 로그인할 필요가 없었어요. CLI를 쓸 수 없는 동안에는 비밀값을 환경 변수에서 읽어요.
 - **패키지 목록:** `requirements.txt`가 마지막 설치 이후 바뀌었으면(`venv/.req-sha`로 비교) 다시 설치해요. `system-packages.txt`에 적힌 apt 패키지 중 빠진 것도 다시 설치해요.
 - **스왑 파일:** `/swapfile`(8 GiB)이 켜져 있지 않으면 만들고 켜요. 이 환경은 부팅 때 `/etc/fstab`의 스왑을 자동으로 켜지 않고 재시작하면 루트 파일시스템이 초기화될 수 있어서, 이렇게 매번 확인해요. 켤 때 `vm.swappiness`를 10으로 낮춰 로컬 모델이 불필요하게 스왑되지 않게 하고, `/etc/fstab`에도 등록해요. 16 GB 메모리에서 로컬 모델 두 개와 멀티모달 프로젝터를 함께 올릴 때 메모리 부족을 줄여 줘요.
+- **지식 노트 폴더:** `knowledge/`가 없으면 만들어요. 폴더가 비어 있으면 relay 기동 때 객체 저장소에서 노트를 받아요.
 - **기록:** 복원할 때마다 `watchdog.log`에 `ensure-env:` 줄이 남아요.

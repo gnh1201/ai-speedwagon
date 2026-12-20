@@ -10,6 +10,20 @@
 - **`state.json`** — 신호 기반 리서치 작업이 채널별로 어디까지 읽었는지 기억하는 커서.
 - 노트는 출처와 검증 상태를 적고, 봇의 이전 답이 맞았는지/틀렸는지도 기록해요(오류 발견 시 정정).
 - 이 저장소에는 노트 내용을 싣지 않아요.
+- 로컬 `knowledge/`는 BM25 검색용 빠른 디스크 캐시예요. 같은 노트는 아래 객체 저장소와 맞춰요.
+
+## 객체 저장소 동기화 (`r2_notes.py`)
+2026-12-20부터 연구 노트를 S3 호환 객체 저장소(Cloudflare R2)의 `knowledge/` 접두사와 맞춰요. 추가 패키지 없이 표준 라이브러리와 `requests`로 AWS SigV4를 서명해요(`region="auto"`, `service="s3"`). 검색은 계속 로컬 폴더만 읽어요.
+
+- **자격 증명.** 접근 키 ID와 비밀 접근 키는 클라우드 비밀 저장소(Key Vault)에서 로그인된 CLI로 읽고, 메모리에만 1시간 캐시해요. 저장소에 닿지 않으면 5분 동안 다시 시도하지 않고, 환경 변수(`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`)나 권한이 0600인 `.r2_credentials.json`을 써요. 권한이 더 열린 파일은 무시해요. 비밀값은 디스크·로그·문서에 쓰지 않아요. 계정·버킷·저장소 이름은 문서에 `<account-id>`, `<bucket>`, `<vault-name>`처럼만 적어요.
+- **받기(`pull`).** 로컬에 없는 노트, 또는 내용(MD5 ETag, 약한 `W/"..."` 포함)이 다르고 원격 `LastModified`가 로컬 수정 시각보다 1초 넘게 새로운 노트를 받아요. 로컬이 더 새면 그대로 둬요.
+- **올리기(`push`).** 원격에 없거나 MD5가 다른 로컬 노트를 올려요.
+- **맞추기(`sync`).** 받기를 한 뒤 올리기를 해요. 한쪽에서 지운 파일은 다른 쪽에서 지우지 않아요.
+- **안전.** 받은 파일은 임시 파일에 쓴 뒤 `os.replace`로 바꾸고, `os.utime`으로 원격 시각을 맞춰요. 기본 `knowledge/` 동기화는 `.r2-sync.lock` 권고 잠금을 써요. 점 파일, 임시 파일, 경로 탈출, `.md`가 아닌 파일, 이름에 `.bak`이 있거나 `.tmp`로 끝나는 파일은 건너뛰어요. 저장소에 닿지 않거나 자격 증명이 없어도 검색과 리서치는 멈추지 않아요(fail-open).
+- **언제.** relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 `pull()`해요. 리서치 작업은 워커를 띄우기 전에 `pull()`, 워커가 끝난 뒤 `push()`하고 `runs.jsonl`에 `r2_pulled` / `r2_pushed`를 남겨요. 워커 환경에서는 `R2_`로 시작하는 변수를 빼요.
+- **명령.** `python3 r2_notes.py status|pull|push|sync`. `status`는 비밀값 없이 켜짐 여부, 로컬·원격 개수, 자격 증명 출처를 보여 줘요.
+- **설정.** `r2_notes_enabled`(기본 true, false면 끔), `r2_account_id`, `r2_bucket`, `r2_prefix`(기본 `knowledge/`), `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s`(기본 20초).
+- **테스트.** `venv/bin/python test_r2_notes.py`(8개).
 
 ## 검색 (`kb.py`)
 모델 없이 동작하는 검색이에요(차가운 질의 약 40 ms).
@@ -50,7 +64,7 @@ stateDiagram-v2
 1. **적재.** QUEUE 결정이면 relay가 `research-queue.jsonl`에 항목을 추가해요(질문 텍스트, 채널·메시지 식별자, 상태 등). 질문에는 답장 대상 해석이 반영된 **유효 텍스트**가 들어가요. 2026-12-19부터는 FrogNano-4B-2609가 요약한 요청 의도(`intent_hint`)도 함께 저장하고, 5단계의 후속 답변에서 Gemma 4 12B IT가 참고해요([message-flow](message-flow.md)).
 2. **중복 제거.** 같은 메시지는 같은 항목. 같은 정규화 텍스트나 토큰 자카드 유사도 ≥ 0.85인 열린 항목이 최근(기본 6시간) 있으면 `dup_of`로 연결돼서 따로 조사하지 않고, 대표 항목이 끝날 때 함께 끝나요.
 3. **트리거.** `research_queue_loop`가 15초마다 대기열을 확인하고, 아직 트리거되지 않은 항목을 **한 번의 웨이크**로 리서치 작업에 보내요. 시간당 횟수(기본 4)와 최소 간격(기본 120초)이 있고, 실패한 시도도 횟수에 포함돼요. 일반 신호 기반 웨이크도 대기열 정보를 함께 실어 항목을 처리해요. 웨이크는 웹훅이 아니라 이 서버의 보조 프론티어 모델 작업(`run.py signal`)을 백그라운드로 바로 실행해요(`research_backend`: `local`). 2026-12-20부터 이 확인은 항목을 찾아 DBOS 워크플로(`research_trigger_queue`)에 넣기만 하고, 웨이크 전송과 상태 기록은 워크플로 단계가 해요([architecture](architecture.md)의 "영속 백그라운드 파이프라인" 절).
-4. **리서치.** 리서치 작업이 조사해 노트를 쓰고 `research-done.jsonl`에 `{id, status: done|failed, note_path, done_at}` 한 줄을 추가해요(같은 id는 마지막 줄이 유효). 리서치 작업은 대기열 파일을 읽기만 해요.
+4. **리서치.** 리서치 작업이 조사해 노트를 쓰고 `research-done.jsonl`에 `{id, status: done|failed, note_path, done_at}` 한 줄을 추가해요(같은 id는 마지막 줄이 유효). 리서치 작업은 대기열 파일을 읽기만 해요. 워커를 띄우기 전에 객체 저장소에서 노트를 받고, 워커가 끝난 뒤 바뀐 노트를 올려요(위 "객체 저장소 동기화").
 5. **후속 답변.** relay가 완료를 감지하면 그 **노트 하나**로 검색 범위를 제한해 Gemma 4 12B IT로 답을 쓰고(같은 규칙·의도·judge, 저장된 요청 의도 참고 포함), **원래 질문에 답장**으로 올려요. 맥락은 그 시점의 최신 대화를 다시 가져와서 써요. 2026-12-20부터 후속 답변은 DBOS 워크플로(`research_followup_queue`)로 실행돼요. 비용이 큰 Gemma 4 12B IT 답변 생성은 단계로 저장되어 relay가 재시작돼도 다시 만들지 않고, 게시는 `dbos_delivered.sqlite`에 기록해 두 번 올라가지 않게 막아요.
 6. **실패 처리.** 리서치 실패, 노트 없음, judge FAIL, 게시 실패, 2시간 타임아웃이면 FORWARD해요(최대 3회 재시도). 2026-12-20부터 이 전달도 DBOS 워크플로로 실행되고, 재시도 사이 대기는 영속 대기라 재시작 뒤에도 이어지며, 전달 성공은 `dbos_delivered.sqlite`에 기록해 두 번 전달하지 않아요. FORWARD는 먼저 보조 프론티어 모델 풀이 맡고(`forward_backend` `pool`), 풀이 못 맡을 때만 답변 루틴 웹훅으로 넘겨요. 답변 루틴은 2026-12-12 21:11 KST부터 한동안 사용량 소진으로 웹훅이 HTTP 400으로 거부했어요. 그래서 풀이 못 맡고 루틴도 거부하면 이 넘기기도 실패하고, 재시도가 소진되면 `forward_failed`로 끝나요.
 7. **이중 답변 방지.** 후속 답변 직전, 게시 직전(로컬 답변은 1분쯤 걸리므로), 모든 FORWARD 폴백 직전에 relay가 이후 채널 메시지를 읽어 **봇이 이미 그 질문에 답했는지** 확인해요(질문에 대한 답장, 질문의 답장에 대한 답장, 질문자를 멘션한 충분히 긴 비답장 메시지; 확인 답글은 제외). 답했으면 `skipped_already_answered`로 끝내요. 확인 자체가 실패하면 예전처럼 진행해요. 답장이 아닌 멘션만 있는 메시지가 앞 질문을 넘겨받아 대기열에 들어간 경우에는, 그 앞 질문에 봇이 단 답도 "이미 답함"으로 봐요.
@@ -60,7 +74,7 @@ stateDiagram-v2
 11. **확인 답글.** 질문을 대기열에 넣을 때(`research_queue_post_ack` true) relay가 원래 질문에 답장으로 짧은 확인 답글을 먼저 달아요. 문구는 `research_queue_ack_texts`의 14개 중에서 무작위로 골라요. 예: "잠깐만요, 찾아보고 이어서 답할게요.", "냐옹, 제가 찾아보고 이어서 답할게요 😺", "한번 살펴보고 올게요. 확인되는 대로 답할게요.". 직접 호출·이름 호출·봇과의 후속 대화·링크 먼저 리서치·숫자/최신 정보 규칙 등 대기열에 넣는 경로에 똑같이 적용돼요. 끼어들기(봇을 부르지 않은 메시지)는 대기열에 들어가도 확인 답글을 달지 않아요(`research_queue_ack_interject` false). 이미 열린 대기열 항목과 같은 질문(중복, `dup_of`)이나 이미 대기열에 있는 메시지에는 확인 답글을 달지 않아요. 리서치가 끝나면 후속 답변은 확인 답글을 고치지 않고 원래 질문에 새 답장으로 올라가요. 확인 답글은 답이 아니어서, "이미 답함" 검사와 중복 게시 방지는 확인 답글을 답으로 세지 않아요. 이때 14개 문구와 예전 한 줄 문구(`research_queue_ack_text`)를 모두 확인 답글로 알아봐요. 확인 답글을 끄려면 `research_queue_post_ack`를 false로 바꾸면 돼요(재시작 필요 없음).
 
 ## 설정 (비밀 아님)
-`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`(true), `research_queue_ack_interject`(false: 끼어들기에는 확인 답글 없음), `research_queue_ack_texts`(확인 답글 문구 목록), `research_queue_ack_text`(예전 한 줄 문구, 인식용으로 유지), `research_scheduled_interval_s`(정기 리서치 간격 초, 2700), `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`, `fact_rule_research_first`.
+`research_queue`(켜기/끄기), `research_queue_on`(대기열로 보내는 사유 목록), `research_queue_max_triggers_per_hour`, `research_queue_min_trigger_gap_s`, `research_queue_max_pending`, `research_queue_dedup_h`, `research_queue_timeout_h`, `research_queue_poll_s`, `research_queue_forward_retries`, `research_followup_min_coverage`, `research_followup_min_score`, `research_queue_post_ack`(true), `research_queue_ack_interject`(false: 끼어들기에는 확인 답글 없음), `research_queue_ack_texts`(확인 답글 문구 목록), `research_queue_ack_text`(예전 한 줄 문구, 인식용으로 유지), `research_scheduled_interval_s`(정기 리서치 간격 초, 2700), `research_followup_skip_answered`, `interject_queue_max_age_s`, `link_research_first`, `fact_rule_research_first`, `r2_notes_enabled`와 `r2_*`(객체 저장소 동기화, 위 절).
 
 ## 신호 기반 리서치 웨이크 (`research_gate.py`)
 대기열과 별개로, 감시 채널의 새 메시지를 버퍼에 모아 두었다가 약 5분마다 확인해요. 인사·감사·웃음·너무 짧은 글은 버리고, 링크·코드·기술 용어·버전·사고·진로·제품명은 조사 대상으로 봐요. 애매한 건 FrogNano-4B-2609가 YES/NO를 판단하고, 모델 오류 시엔 의미 있는 글자 20자 이상이면 통과시켜요. 대상이 있을 때만 리서치 작업을 실행해요(웨이크 간 최소 5분). 웹훅 대신 보조 프론티어 모델 작업을 백그라운드로 띄우고, 한 번에 하나만 돌며 실행 중에 온 웨이크는 합쳐서 끝난 뒤 한 번 더 실행해요. 이 버퍼는 답변 게이트와 독립이에요.

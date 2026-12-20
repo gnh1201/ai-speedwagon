@@ -72,7 +72,9 @@ sequenceDiagram
         R->>DB: enqueue trigger workflow from the 15-second check
         DB->>Q: prepare trigger targets and wake content
         DB->>RJ: research wake (rate capped)
+        RJ->>RJ: pull notes from object storage (fail-open)
         RJ->>RJ: research and write a knowledge/ note
+        RJ->>RJ: push changed notes to object storage (fail-open)
         RJ-->>Q: research-done.jsonl
         R->>DB: enqueue follow-up workflow after detecting completion
         DB->>LF: kb_answer.answer_from_note (with the stored intent_hint, stored as a step)
@@ -98,6 +100,7 @@ sequenceDiagram
 
 - The request-intent summary is not merged into the gate classification or work-type calls; it is requested separately only when the message enters the local answer path (or is put on the research queue). See "Why it stays a separate call" in [message-flow](message-flow.en.md).
 - Since 2026-12-20, the research queue trigger, follow-up answer and timeout forward run as DBOS workflows. If relay restarts, finished steps (for example the Gemma 4 12B IT follow-up answer generation) reuse their stored results (see "Durable background pipelines" in [architecture](architecture.en.md)).
+- On startup, relay pulls research notes from object storage in the background. A failed pull or push in the research job does not stop the investigation (see "Object storage sync" in [knowledge-and-research](knowledge-and-research.en.md)).
 - The judge is the Perplexity Decisions API; only when the API is unavailable does Gemma 4 12B IT judge instead.
 - A deep research request is FORWARDed straight to the routine at the rules stage, before the model stages (to the supplementary frontier model pool if the routine POST fails).
 - Errors, timeouts and unclear decisions end in FORWARD (fail-open).
@@ -118,6 +121,7 @@ classDiagram
     +research_queue_loop() find items every 15 seconds and enqueue them on DBOS
     +local_fallback_loop() move JSONL fallback rows into DBOS
     +page_markdown_poll_loop() enqueue the page conversion workflow
+    +_startup_r2_pull() pull notes in the background on startup
   }
   class gate_py {
     <<gate.py>>
@@ -188,7 +192,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 191 valid configuration keys, unknown keys rejected
+    +GateConfig 230 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -205,8 +209,16 @@ classDiagram
     +git_commit_and_push() commit and push verified changes
     +git_restore() roll back with git on failure
   }
+  class r2_notes_py {
+    <<r2_notes.py>>
+    +pull() download notes from object storage
+    +push() upload changed notes to object storage
+    +sync() pull, then push
+    +status() non-secret status summary
+  }
 
   relay_py --> gate_py : gate.decide
+  relay_py ..> r2_notes_py : pull on startup
   relay_py --> research_queue_py : enqueue, look up items
   relay_py --> dbos_runtime_py : launch, enqueue workflows
   dbos_runtime_py --> research_queue_py : read and record queue status
@@ -235,10 +247,12 @@ classDiagram
   search_store_py ..> page_markdown_py : new result URLs to the conversion queue
   research_queue_py --> kb_answer_py : answer_from_note callback passed by relay
   research_queue_py --> research_gate_py : post_wake
+  r2_notes_py --> schemas_py : validate gate_config.json
 ```
 
 - `relay.py` also calls name-call detection (`name_call.py`), interjection (`interject.py`), reply language (`lang.py`) and reply posting (`reply.py`). Only the core modules of the answer path are drawn here.
 - `selfmod.py` handles only the owner's bot-change requests: it records the base commit, commits and pushes verified changes with git, and rolls back with git on failure ([operations](operations.en.md)).
+- `r2_notes.py` keeps local `knowledge/` in sync with S3-compatible object storage (Cloudflare R2). Relay calls `pull()` on startup; the research job (`research/run.py`) calls `pull()` before a run and `push()` after it.
 
 ## 3. State machine diagram — message and research-queue item
 

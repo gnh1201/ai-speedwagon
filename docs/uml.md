@@ -72,7 +72,9 @@ sequenceDiagram
         R->>DB: 15초 확인에서 트리거 워크플로 넣기
         DB->>Q: 트리거 대상과 웨이크 내용 준비
         DB->>RJ: 리서치 웨이크 (횟수 제한)
+        RJ->>RJ: 객체 저장소에서 노트 받기 (fail-open)
         RJ->>RJ: 조사 후 knowledge/ 노트 작성
+        RJ->>RJ: 바뀐 노트를 객체 저장소에 올리기 (fail-open)
         RJ-->>Q: research-done.jsonl
         R->>DB: 완료 감지 후 후속 답변 워크플로 넣기
         DB->>LF: kb_answer.answer_from_note (저장된 intent_hint 포함, 단계로 저장)
@@ -98,6 +100,7 @@ sequenceDiagram
 
 - 요청 의도 요약은 게이트 분류·작업 유형 호출과 합치지 않고, 로컬 답변 경로(또는 리서치 대기열 적재)에 들어갈 때만 따로 불러요. 이유는 [message-flow](message-flow.md)의 "별도 호출로 두는 이유"를 보세요.
 - 리서치 대기열의 트리거·후속 답변·타임아웃 전달은 2026-12-20부터 DBOS 워크플로로 실행돼요. relay가 재시작되면 끝난 단계(예: Gemma 4 12B IT 후속 답변 생성)는 저장된 결과를 다시 써요([architecture](architecture.md)의 "영속 백그라운드 파이프라인" 절).
+- relay는 기동 때 객체 저장소에서 연구 노트를 백그라운드로 받아요. 리서치 작업의 받기·올리기는 실패해도 조사를 멈추지 않아요([knowledge-and-research](knowledge-and-research.md)의 "객체 저장소 동기화" 절).
 - 판정은 Perplexity Decisions API가 맡고, API를 쓸 수 없을 때만 Gemma 4 12B IT가 대신 판정해요.
 - 심층 조사 요청은 모델 단계 전에 규칙 단계에서 루틴으로 바로 FORWARD돼요(루틴 전달이 실패하면 보조 프론티어 모델 풀).
 - 오류·시간 초과·판단 애매는 FORWARD로 끝나요(fail-open).
@@ -118,6 +121,7 @@ classDiagram
     +research_queue_loop() 15초마다 항목을 찾아 DBOS에 넣음
     +local_fallback_loop() JSONL 대체 항목을 DBOS로 옮김
     +page_markdown_poll_loop() 페이지 변환 워크플로 넣기
+    +_startup_r2_pull() 기동 때 노트를 백그라운드로 받음
   }
   class gate_py {
     <<gate.py>>
@@ -188,7 +192,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
-    +GateConfig 유효한 설정 키 191개, 모르는 키 거부
+    +GateConfig 유효한 설정 키 230개, 모르는 키 거부
     +check_payload() DBOS 워크플로 페이로드 검증
     +decode_jsonl_line() JSONL 대기열 행 검증
   }
@@ -205,8 +209,16 @@ classDiagram
     +git_commit_and_push() 검증 통과 변경 커밋·푸시
     +git_restore() 실패 시 git으로 되돌림
   }
+  class r2_notes_py {
+    <<r2_notes.py>>
+    +pull() 객체 저장소에서 노트 받기
+    +push() 바뀐 노트를 객체 저장소에 올리기
+    +sync() 받기 다음 올리기
+    +status() 비밀값 없는 상태 요약
+  }
 
   relay_py --> gate_py : gate.decide
+  relay_py ..> r2_notes_py : 기동 때 pull
   relay_py --> research_queue_py : enqueue, 대상 조회
   relay_py --> dbos_runtime_py : launch, 워크플로 넣기
   dbos_runtime_py --> research_queue_py : 대기열 상태 조회·기록
@@ -235,10 +247,12 @@ classDiagram
   search_store_py ..> page_markdown_py : 새 결과 URL을 변환 대기열로
   research_queue_py --> kb_answer_py : relay가 넘긴 answer_from_note 콜백
   research_queue_py --> research_gate_py : post_wake
+  r2_notes_py --> schemas_py : gate_config.json 검증
 ```
 
 - `relay.py`는 이름 호출(`name_call.py`), 끼어들기(`interject.py`), 답변 언어(`lang.py`), 답글 게시(`reply.py`)도 불러요. 여기서는 답변 경로의 핵심 모듈만 그렸어요.
 - `selfmod.py`는 소유자의 봇 수정 요청만 처리하고, 기준 커밋을 기록한 뒤 검증을 통과한 변경을 git으로 커밋·푸시하며 실패하면 git으로 되돌려요([operations](operations.md)).
+- `r2_notes.py`는 로컬 `knowledge/`와 S3 호환 객체 저장소(Cloudflare R2)를 맞춰요. relay는 기동 때 `pull()`하고, 리서치 작업(`research/run.py`)은 실행 전 `pull()`, 실행 뒤 `push()`해요.
 
 ## 3. 상태 기계 다이어그램 — 메시지와 리서치 대기열 항목
 
