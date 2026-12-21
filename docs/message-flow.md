@@ -122,6 +122,7 @@ flowchart TD
 3. 가장 잘 맞는 노트 발췌(900자, 커버리지 0.3·점수 4 이상, 0.5·8 이상이면 강한 일치) + 이번 검색 결과 + 예전에 쌓인 관련 결과(URL 기준 중복 제거, 최대 `search_context_results` 4개, 검색 블록은 합쳐 1200자)를 근거로 Gemma 4 12B IT가 답하고, 기존 의도 정리·규칙 검사·자기 정체성 필터·판정(Perplexity Decisions API, 쓸 수 없을 때만 Gemma 판정)을 그대로 거쳐요.
 4. 답이 거절되면 리서치 대기열로 가고(질문·요청일 때), 그것도 안 되면 FORWARD예요.
 5. 3번의 검색 근거는 가능하면 Search API 발췌 대신 저장된 페이지의 본문 단락(MarkItDown 변환본)이에요. 페이지 변환은 백그라운드에서 하고 답변은 기다리지 않아요([상세](knowledge-and-research.md#페이지-본문-변환-microsoft-markitdown)).
+6. 메시지 본문에 직접 적은 공개 `http(s)` URL도 2026-12-21부터 저장하고 다시 써요(`search_store.extract_user_urls()`·`record_user_urls()`, 메시지당 최대 3개, 내부·사설 주소와 Discord 첨부 CDN은 제외). 로컬 우선 답변은 이 URL을 기존 미리 처리 한도 안에서 먼저 변환해 보고, 저장된 기록을 검색 결과 앞에 합쳐요. 이미 변환된 페이지가 있으면 이번 답변에서 바로 본문을 참고해요([상세](knowledge-and-research.md#페이지-본문-변환-microsoft-markitdown)). 근거를 모을 때 로컬 검색 저장소가 비어 있으면 D1에서 자동으로 복원된 누적 결과를 써요([D1·R2 영구 저장](knowledge-and-research.md)).
 
 예전에 항상 FORWARD였던 하드 규칙의 처리:
 

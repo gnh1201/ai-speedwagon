@@ -53,7 +53,7 @@ sequenceDiagram
       F-->>RI: intent summary
       RI-->>G: intent_hint (none on failure)
       G->>LF: local_first.answer or kb_answer.try_answer (with intent_hint)
-      LF->>LF: gather evidence: kb.retrieve note · search_store · page_markdown
+      LF->>LF: gather evidence: kb.retrieve note · search_store · page_markdown (incl. storing and reusing public URLs from the message, empty store restored from D1)
       LF->>M: generate answer from note · search excerpts · [request intent analysis (reference)]
       M-->>LF: answer
       LF->>LF: rule checks · output guard
@@ -121,7 +121,8 @@ classDiagram
     +research_queue_loop() find items every 15 seconds and enqueue them on DBOS
     +local_fallback_loop() move JSONL fallback rows into DBOS
     +page_markdown_poll_loop() enqueue the page conversion workflow
-    +_startup_r2_pull() pull notes in the background on startup
+    +_startup_r2_pull() pull notes in the background on startup, restore an empty search store from D1
+    +_cloud_sync_loop() D1 sync every 300 s, note sync every 900 s
   }
   class gate_py {
     <<gate.py>>
@@ -159,14 +160,17 @@ classDiagram
     +retrieve() BM25 note retrieval
     +retrieve_file() restrict to one note
     +build_brief() wake brief
+    +_load() fingerprint cache, restore empty knowledge/ from R2
   }
   class search_store_py {
     <<search_store.py>>
     +search() Perplexity Search API, cache and request caps
     +_serpapi_api() multi-search-engine failover, result normalization and cooldown
     +serpapi_api_key() auxiliary search secret-store key, 0600 file and memory cache
-    +relevant() related items among stored results
+    +relevant() related items among stored results, LRU cache 64 entries / 60 s
     +context_block() search evidence block
+    +extract_user_urls() extract public URLs from the message and safety-check them
+    +record_user_urls() store URLs typed by users
   }
   class page_markdown_py {
     <<page_markdown.py>>
@@ -175,6 +179,7 @@ classDiagram
     +set_wake_callback() send conversion requests to the DBOS queue
     +_spawn_batch() convert in a separate nice -n 10 process
     +set_busy() pause conversion while answering
+    +read_page() full page text, on demand from R2 if missing
   }
   class research_queue_py {
     <<research_queue.py>>
@@ -197,7 +202,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 254 valid configuration keys, unknown keys rejected
+    +GateConfig 266 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
@@ -218,7 +223,7 @@ classDiagram
     <<api_server.py>>
     +handle_health() unauthenticated health check
     +handle_models() list models, speedwagon only (/v1/models, alias /models)
-    +handle_model_retrieve() retrieve one model, 404 unless speedwagon (/v1/models/{id}, /models/{id})
+    +handle_model_retrieve() retrieve one model, 404 unless speedwagon (/v1/models/:id, /models/:id)
     +handle_options() CORS preflight, 204 without auth
     +cors_middleware() add CORS headers for Origin requests
     +handle_chat_completions() chat completions & SSE streaming, 400 for any model other than speedwagon
@@ -236,10 +241,35 @@ classDiagram
     +push() upload changed notes to object storage
     +sync() pull, then push
     +status() non-secret status summary
+    +bootstrap_if_empty() restore empty knowledge/ from R2
+    +schedule_push() background upload after note writes
+  }
+  class d1_search_store_py {
+    <<d1_search_store.py>>
+    +mark_dirty() schedule background D1 push after local writes
+    +sync() incremental push and pull
+    +bootstrap_if_empty() restore empty local search store from D1
+    +status() non-secret status summary
+  }
+  class r2_pages_py {
+    <<r2_pages.py>>
+    +schedule_upload_page() upload converted page to R2 in the background
+    +ensure_local_page() fetch a page missing locally from R2
+    +enforce_local_cache_cap() local pages/ cap 200 MB and 2,000 files
+  }
+  class d1_db {
+    <<Cloudflare D1 speedwagon-search>>
+    +queries, results, qr, pages, chunks
+  }
+  class r2_bucket {
+    <<Cloudflare R2 speedwagon>>
+    +knowledge/ research notes
+    +search-pages/ converted Markdown
   }
 
   relay_py --> gate_py : gate.decide
   relay_py ..> r2_notes_py : pull on startup
+  relay_py ..> d1_search_store_py : restore on startup, periodic sync
   relay_py --> research_queue_py : enqueue, look up items
   relay_py --> dbos_runtime_py : launch, enqueue workflows
   dbos_runtime_py --> research_queue_py : read and record queue status
@@ -247,7 +277,8 @@ classDiagram
   research_queue_py --> schemas_py : validate JSONL rows
   api_server_py --> schemas_py : gate_config.json
   api_server_py --> kb_py : build_brief
-  api_server_py ..> search_store_py : search (speedwagon, when notes are insufficient)
+  api_server_py ..> search_store_py : search (speedwagon, when notes are insufficient), relevant, user URLs
+  api_server_py ..> d1_search_store_py : restore on startup
   gate_py --> schemas_py : validate gate_config.json
   search_store_py --> schemas_py : validate gate_config.json
   selfmod_py ..> schemas_py : validate gate_config.json
@@ -263,7 +294,7 @@ classDiagram
   gate_py --> research_queue_py : acknowledgement text
   request_intent_py --> gate_py : _chat, _llm_lock
   local_first_py --> kb_py : retrieve
-  local_first_py --> search_store_py : search, relevant
+  local_first_py --> search_store_py : search, relevant, user URLs
   local_first_py --> page_markdown_py : prefetch, context_block
   local_first_py --> kb_answer_py : try_answer
   kb_answer_py --> kb_py : retrieve, retrieve_file
@@ -272,10 +303,17 @@ classDiagram
   research_queue_py --> kb_answer_py : answer_from_note callback passed by relay
   research_queue_py --> research_gate_py : post_wake
   r2_notes_py --> schemas_py : validate gate_config.json
+  search_store_py ..> d1_search_store_py : mark_dirty, restore if empty
+  page_markdown_py ..> r2_pages_py : upload after conversion, on-demand fetch
+  kb_py ..> r2_notes_py : restore empty knowledge/
+  d1_search_store_py --> d1_db : HTTP API upsert and query
+  r2_pages_py --> r2_bucket : search-pages/
+  r2_notes_py --> r2_bucket : knowledge/
 ```
 
 - `relay.py` also calls name-call detection (`name_call.py`), interjection (`interject.py`), reply language (`lang.py`) and reply posting (`reply.py`). Only the core modules of the answer path are drawn here.
 - `selfmod.py` handles only the owner's bot-change requests: it records the base commit, commits and pushes verified changes with git, and rolls back with git on failure ([operations](operations.en.md)).
+- `d1_search_store.py` and `r2_pages.py` keep the local search store and converted pages durably in Cloudflare D1 (`speedwagon-search`) and R2 (`search-pages/`), and restore them when the local copy is empty. The answer paths read only the local cache ("Cloudflare D1 + R2 durable storage" in [knowledge-and-research](knowledge-and-research.en.md)).
 - `r2_notes.py` keeps local `knowledge/` in sync with S3-compatible object storage (Cloudflare R2). Relay calls `pull()` on startup; the research job (`research/run.py`) calls `pull()` before a run and `push()` after it.
 - `search_store.py` uses multi-search-engine failover in addition to the Perplexity Search API. An auxiliary search failure is silently ignored, and after a 429, quota or authentication error it is not called for 15 minutes ("SerpApi search provider" in [knowledge-and-research](knowledge-and-research.en.md)).
 

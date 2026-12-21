@@ -50,6 +50,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 ├─ test_schemas.py              # msgspec 스키마 검증 오프라인 테스트 (2026-12-20)
 ├─ test_r2_notes.py             # 객체 저장소 노트 동기화 오프라인 단위 테스트 (2026-12-20)
 ├─ test_d1_r2_cache.py          # D1·R2 동기화, 3단계 캐시, 콜드스타트 복원 오프라인 단위 테스트 (2026-12-21)
+├─ test_user_urls.py            # 사용자가 적은 URL 추출·안전 검사·저장·재활용 오프라인 단위 테스트 (2026-12-21)
 ├─ test_serpapi_search.py       # 복수의 검색엔진 failover 오프라인 단위 테스트 (2026-12-20)
 ├─ dbos_system.sqlite, dbos_delivered.sqlite  # DBOS 상태, 중복 전송 방지 장부 (런타임, 저장소에는 없음)
 └─ tmp/                         # 테스트와 평가 스크립트
@@ -68,8 +69,8 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 - 이미지 첨부는 웨이크 직전에 내려받아 로컬 경로를 페이로드에 넣어요(메시지당 최대 4장, 10 MB, 24시간 보관). 봇을 부르는 실시간 메시지(`direct` / `bot-followup`)나 답장·멘션만 있는 답장이 가리키는 메시지의 이미지·오디오(음성 메시지 포함)·비디오 첨부는 `media_local.py`가 로컬 Gemma 4 12B IT에 한 번의 멀티모달 호출로 먼저 보내고, 실패하면 `(None, info)`를 돌려주고 `gate.py`가 프론티어 쪽으로 넘겨요. 그때 보조 프론티어 모델이 내려받은 이미지 경로를 직접 열어 봐요. 오디오는 `ffmpeg`로 16 kHz 모노 WAV로 바꾸고, 비디오는 `ffprobe`로 스트림을 확인한 뒤 `ffmpeg`로 대표 프레임(최대 768 px, 1–4장)과 필요하면 음성 트랙을 뽑아요.
 - 모든 웨이크는 `gated_post` → gate를 거쳐요. gate 오류·타임아웃은 그냥 전달(fail-open)이에요.
 - DBOS 기동: `main()`이 같은 asyncio 루프에서 `DBOS.launch()`를 불러 영속 백그라운드 큐를 띄워요(아래 "영속 백그라운드 파이프라인" 절).
-- 기동 때 노트 받기: `asyncio.create_task`와 `asyncio.to_thread(r2_notes.pull)`로 객체 저장소의 연구 노트를 백그라운드에서 받아요. 디스코드 게이트웨이 준비를 늦추지 않고, 실패해도 계속 떠요(fail-open). 아래 "객체 저장소 노트 동기화" 절.
-- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초마다 대기·완료·타임아웃 항목을 찾아 DBOS 워크플로에 넣음), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 `frontier/local-fallback-queue.jsonl`의 항목을 DBOS 큐로 옮김), 페이지 변환 주기 루프(`page_markdown_poll_loop`, DBOS 페이지 변환 워크플로를 넣음).
+- 기동 때 노트 받기: `asyncio.create_task`와 `asyncio.to_thread(r2_notes.pull)`로 객체 저장소의 연구 노트를 백그라운드에서 받아요. 이어서 로컬 검색 저장소가 비어 있으면 `d1_search_store.bootstrap_if_empty()`로 D1에서 복원해요. 디스코드 게이트웨이 준비를 늦추지 않고, 실패해도 계속 떠요(fail-open). 아래 "객체 저장소 노트 동기화" 절.
+- 백그라운드 루프: 리서치 신호 루프, 리서치 대기열 루프(15초마다 대기·완료·타임아웃 항목을 찾아 DBOS 워크플로에 넣음), 이미지 정리, 하트비트 기록, 코드 요청 로컬 대체 루프(`local_fallback_loop`, 5초마다 `frontier/local-fallback-queue.jsonl`의 항목을 DBOS 큐로 옮김), 페이지 변환 주기 루프(`page_markdown_poll_loop`, DBOS 페이지 변환 워크플로를 넣음), 원격 동기화 루프(`_cloud_sync_loop`, 300초마다 D1 동기화, 900초마다 노트 동기화).
 - REST 폴러가 게이트웨이가 놓친 메시지를 보완해요.
 
 ### gate (`gate.py`)
@@ -94,7 +95,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 리서치 작업(보조 프론티어 모델)이 쌓은 주제별 마크다운 노트와 `INDEX.md`. 로컬 `knowledge/`는 BM25 검색용 빠른 디스크 캐시이고, 같은 노트는 S3 호환 객체 저장소(Cloudflare R2)와 맞춰요. 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 로컬 우선 답변·검색·페이지 본문 (`local_first.py`, `search_store.py`, `page_markdown.py`)
-`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API와 보조 검색(복수의 검색엔진 failover) 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
+`local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API와 보조 검색(복수의 검색엔진 failover) 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 2026-12-21부터 메시지 본문에 직접 적은 공개 `http(s)` URL도 `search_store.extract_user_urls()`·`record_user_urls()`로 저장해 미리 처리 대상과 근거 앞쪽에 넣고, 이미 변환된 페이지가 있으면 바로 본문을 써요(안전 규칙은 [knowledge-and-research](knowledge-and-research.md)). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### 외부 API (Perplexity, 복수의 검색엔진 failover)
 - **Search API** (`search_store.py`): 로컬 우선 답변의 검색 결과. 시간·일 단위 요청 한도와 캐시가 있어요.
@@ -127,7 +128,7 @@ relay 안에서 루프에 0.5초마다 도장을 찍고 별도 스레드가 지�
 ### 설정·페이로드 스키마 검증 (msgspec 0.23.0) — `schemas.py`
 2026-12-20부터 `gate_config.json`과 모듈 사이에 오가는 JSON을 **msgspec 0.23.0**(`msgspec==0.23.0`) 구조체(Struct)로 검증해요(`schemas.py`). 목적은 설정을 고치다 생긴 오타나 타입 실수를 읽는 시점에 바로 잡아내는 거예요.
 
-- **`gate_config.json`.** `GateConfig`는 유효한 설정 키 254개를 선언하고, 모르는 키를 거부해요(`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)`은 파일을 검증한 뒤 **파일에 실제로 있는 키만** 담은 보통 사전(dict)을 돌려줘요. 그래서 호출하는 쪽의 `.get(...)` 기본값은 예전처럼 동작해요. 키 이름 오타, 값 타입 오류(예: 숫자 자리에 문자열), 깨진 JSON이 들어오면 파일 수정 시각마다 한 번만 오류를 기록하고, **마지막으로 정상 읽은 설정**을 그대로 써요. 아직 정상 설정을 읽은 적이 없으면(처음 기동) 호출하는 쪽이 넘긴 `fallback`(모듈 기본값)을 써요. 연결된 곳: `gate.config()`, `search_store.cfg()`(`page_markdown`도 이 설정을 써요), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py`, `watchdog-routine-check.py`, `r2_notes.py`.
+- **`gate_config.json`.** `GateConfig`는 유효한 설정 키 266개를 선언하고, 모르는 키를 거부해요(`forbid_unknown_fields=True`). `load_gate_config(path, fallback=None)`은 파일을 검증한 뒤 **파일에 실제로 있는 키만** 담은 보통 사전(dict)을 돌려줘요. 그래서 호출하는 쪽의 `.get(...)` 기본값은 예전처럼 동작해요. 키 이름 오타, 값 타입 오류(예: 숫자 자리에 문자열), 깨진 JSON이 들어오면 파일 수정 시각마다 한 번만 오류를 기록하고, **마지막으로 정상 읽은 설정**을 그대로 써요. 아직 정상 설정을 읽은 적이 없으면(처음 기동) 호출하는 쪽이 넘긴 `fallback`(모듈 기본값)을 써요. 연결된 곳: `gate.config()`, `search_store.cfg()`(`page_markdown`도 이 설정을 써요), `frontier/pool.py`, `selfmod.py`, `research/run.py`, `reply.py`, `routine_webhook.py`, `watchdog-routine-check.py`, `r2_notes.py`.
 - **DBOS 워크플로 페이로드.** 다섯 워크플로의 인자를 엄격한 구조체(`ResearchTriggerPayload`, `ResearchFollowupPayload`, `ResearchTimeoutPayload`, `LocalFallbackPayload`, `PageMarkdownBatchPayload`, 모두 모르는 필드 거부)로 큐에 넣을 때 검증해요. 맞지 않으면 경고만 남기고 그대로 넘겨서, 기다리는 답변이 검증 때문에 버려지지 않게 해요.
 - **JSONL 대기열 레코드.** `ResearchQueueItem`(`research-queue.jsonl`), `ResearchDoneRow`(`research-done.jsonl`), `LocalFallbackItem`(`frontier/local-fallback-queue.jsonl`)은 예전 행과의 호환을 위해 추가 필드를 허용해요. 깨졌거나 스키마에 맞지 않는 행은 건너뛰어요(`research_queue.py`, `frontier/local_fallback.py`).
 - **시스템 `python3` 호환.** 분리 실행되는 `frontier/pool.py`, `research/run.py`, `selfmod.py` 등은 msgspec이 없는 시스템 `python3`로 실행돼요. 그래서 `schemas.py`는 msgspec을 선택적으로 불러오고, 없으면 `ImportError` 없이 예전처럼 표준 `json`으로만 읽어요(검증 없음).
@@ -159,6 +160,16 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 - **인증과 설정:** `Authorization: Bearer <key>`를 상수 시간 비교(`hmac.compare_digest`)로 검증하며, 키는 저장소 밖 권한 `0600` 파일(`~/.config/discord-relay/api.key`)에서 읽어요. 파일 권한이 `0600`보다 느슨하면 요청을 거부하고, 파일 수정 시각이 바뀌면 재시작 없이 다시 읽어요. 설정 키 13개(`api_server_enabled`, `api_server_host`, `api_server_port`, `api_server_key_file`, `api_server_timeout_s`, `api_server_kb_brief`, `api_server_default_max_tokens`, `api_server_gemma_disable_thinking`, `api_server_gemma_cot_mode`, `api_server_web_search`, `api_server_web_search_max_queries`, `api_server_web_search_timeout_s`, `api_server_title_to_frognano`)는 `gate_config.json`과 `schemas.GateConfig`에서 검증해요.
 - **외부 노출:** `cloudflared tunnel --protocol http2 run --token-file ~/.config/discord-relay/cloudflared-<name>.token`으로 원격 관리 Cloudflare Tunnel을 실행해 HTTPS 트래픽을 `http://127.0.0.1:8093`으로 전달해요.
 
+### 검색·페이지·노트 영구 저장과 3단계 캐시 (`d1_search_store.py`, `r2_pages.py`)
+2026-12-21부터 누적 검색 결과와 변환된 페이지는 Cloudflare D1과 R2를 원격 영구 원본으로 두고, 로컬은 캐시로 써요. 런타임 D1 연결은 클라우드 비밀 저장소의 `cloudflare-d1-api-token`으로 동작하고 확인됐어요.
+- **역할:** D1 데이터베이스 `speedwagon-search`에는 `queries`, `results`, `qr`, `pages`, `chunks` 5개 테이블이 있고, Markdown 전문은 넣지 않아요. R2 `speedwagon` 버킷의 `search-pages/<url_hash>.md`에는 변환된 Markdown 전문이, `knowledge/`에는 연구 노트가 있어요.
+- **캐시:** L1은 프로세스 메모리의 토큰 인덱스와 `relevant()` 결과 LRU(최대 64건, 60초), L2는 로컬 `search-store/store.sqlite3`와 온디맨드로 받는 `search-store/pages/*.md`(상한 200 MB / 2,000개, 오래된 파일부터 지우고 SQLite·D1 행은 유지), L3는 D1과 R2예요.
+- **쓰기:** 로컬 SQLite에 먼저 쓰고 `mark_dirty()`가 백그라운드 반영을 예약해요(D1은 쿼리당 바인드 파라미터 100개 제한에 맞춘 다중 행 업서트). 페이지가 변환되면 `r2_pages.py`가 백그라운드로 올리고, ETag/MD5가 같으면 건너뛰어요. 원격 장애는 답변을 막지 않아요(fail-open).
+- **복원:** `start.sh`(`d1_search_store.py bootstrap`, `r2_notes.py bootstrap`), relay·`api_server.py` 기동, 첫 조회 때 로컬 `store.sqlite3`가 없거나 비어 있으면 D1에서 5개 테이블을 받아 로컬을 채워요(단일 실행 락, 실패 뒤 60초 쿨다운). 전문 `.md`는 `read_page()`가 필요할 때만 R2에서 받아요.
+- **주기 동기화:** relay의 `_cloud_sync_loop()`가 `d1_sync_interval_s`(기본 300초)마다 `d1_search_store.sync()`를, 900초마다 `r2_notes.sync()`를 불러요.
+- **설정:** `d1_search_enabled`, `d1_account_id`, `d1_database_id`, `d1_kv_vault`, `d1_kv_api_token_secret`, `d1_kv_fallback_secret`, `d1_timeout_s`, `d1_sync_interval_s`, `r2_pages_enabled`, `r2_pages_prefix`, `page_markdown_local_cache_max_mb`, `page_markdown_local_cache_max_files`. 계정·데이터베이스 식별자는 설정에만 두고 문서에는 적지 않아요.
+- **테스트:** `venv/bin/python test_d1_r2_cache.py`(6개, 모의 D1·R2). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md)의 "Cloudflare D1·R2 영구 저장" 절을 보세요.
+
 ### 워치독 (`watchdog.sh`)
 30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, Chat Completions 호환 HTTP API 서버(`api_server.py`), `cloudflared` 터널(토큰 파일이 있을 때; 프로세스는 살아 있지만 공개 `/health`가 연속 2회 실패하면 120초 쿨다운을 두고 터널을 다시 띄움), 45분 리서치 갱신 스크립트, keepawake를 함께 살려 둬요. `start.sh`는 `api_server.py`·`cloudflared`와 워치독을 띄워요.
 
@@ -187,7 +198,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 | `frontier/usage.json`, `dispatch-log.jsonl`, `local-fallback-queue.jsonl`, `routine-state.json`, `logs/` | 풀, relay | 모델별 사용률·쿨다운, 선택 기록, 코드 요청 로컬 대체 큐(분리 실행 풀이 남기면 relay가 DBOS 큐로 옮김), 마지막 루틴 전달 결과(상태 코드와 시각만), 실행별 전체 출력 |
 | `dbos_system.sqlite` | relay (`dbos_runtime.py`) | DBOS 워크플로·큐·단계 상태 |
 | `dbos_delivered.sqlite` | relay (`dbos_runtime.py`) | 중복 전송 방지 장부(WAL 모드): 후속 답변 게시, 전달, 로컬 대체 실행 |
-| `search-store/**` | relay, 페이지 작업 | Perplexity Search API·보조 검색 결과(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`), `answer.busy` 표식 |
+| `search-store/**` | relay, 페이지 작업, `d1_search_store.py`, `r2_pages.py` | Perplexity Search API·보조 검색 결과와 사용자가 적은 URL(`store.sqlite3`, `searches.jsonl`), 변환된 페이지(`pages/`, R2 `search-pages/`의 로컬 캐시), `answer.busy` 표식. `store.sqlite3`는 D1 `speedwagon-search`와 맞춰요 |
 | `quiet_prompted.json`, `last_seen.json`, `usage_notice_state.json` | relay | 끼어들기 쿨다운, 폴러 위치, 안내 상태 |
 | `heartbeat` | relay | 워치독이 읽는 생존 신호 |
 | `knowledge/**` | 리서치 작업, 답변 루틴(`참조` 기록), `r2_notes.py` | 노트, 목차, 리서치 로그, 커서. BM25 검색용 로컬 캐시이며 객체 저장소와 맞춰요 |
@@ -195,7 +206,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 | `research/runs.jsonl`, `logs/`, `payloads/` | 리서치 작업 | 실행 기록(시작·끝·종료 코드·소요 시간, `r2_pulled` / `r2_pushed`), 전체 출력, 받은 웨이크 payload |
 
 ## 비밀 정보
-봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요. 객체 저장소 접근 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 메모리에만 1시간 두고, 저장소에 닿지 않으면 환경 변수나 권한 0600 로컬 파일을 써요. 값은 로그에 남기지 않아요. 보조 검색 제공자 키도 같은 비밀 저장소에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고, 키가 들어간 요청 주소가 담길 수 있는 HTTP 예외 문자열은 기록하지 않아요.
+봇 토큰과 웹훅 시크릿은 **환경 변수**(그리고 권한 600 파일 하나)로만 전달하고, 디스크의 설정·로그에는 남기지 않아요. 로그에는 상태 코드만 찍어요. 객체 저장소 접근 키는 클라우드 비밀 저장소(Key Vault)에서 읽어 메모리에만 1시간 두고, 저장소에 닿지 않으면 환경 변수나 권한 0600 로컬 파일을 써요. 값은 로그에 남기지 않아요. D1 API 토큰(`cloudflare-d1-api-token`)도 같은 비밀 저장소에서 메모리로만 읽어요. 보조 검색 제공자 키도 같은 비밀 저장소에서 읽어 저장소 밖 권한 0600 파일 `~/.config/discord-relay/serpapi.key`와 메모리에 두고, 키가 들어간 요청 주소가 담길 수 있는 HTTP 예외 문자열은 기록하지 않아요.
 
 ## 객체 저장소 노트 동기화 (`r2_notes.py`)
 2026-12-20부터 연구 노트를 S3 호환 객체 저장소(Cloudflare R2)와 맞춰요. 추가 패키지 없이 표준 라이브러리와 `requests`로 AWS SigV4를 서명해요(`region="auto"`, `service="s3"`, 경로 방식). 계정·버킷·저장소 이름은 설정에만 두고 문서에는 `<account-id>`, `<bucket>`, `<vault-name>`처럼 적어요.
@@ -207,6 +218,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 - **fail-open.** 꺼져 있거나, 자격 증명이 없거나, 저장소에 닿지 않아도 relay·BM25·리서치는 멈추지 않아요.
 - **설정.** `r2_notes_enabled`(기본 true, false면 끔), `r2_account_id`, `r2_bucket`, `r2_prefix`(기본 `knowledge/`), `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s`(기본 20초). `schemas.py`가 검증해요.
 - **테스트.** `venv/bin/python test_r2_notes.py`(8개): 경로 검사, SigV4 서명, pull/push/sync 수렴, fail-open, 0600 강제, 리서치 워커의 `R2_` 환경 변수 제거.
+- **2026-12-21 보강.** `knowledge/`가 없거나 `.md` 노트가 하나도 없으면 `bootstrap_if_empty()`가 R2에서 노트를 받아요(`start.sh`, `api_server.py` 기동, `kb._load()` 첫 조회; 단일 실행 락, 실패 뒤 60초 쿨다운). 리서치 대기열 항목이 노트를 남기거나 응답 불가 안내 기록이 노트를 쓰면 `schedule_push()`가 몇 초 뒤 바뀐 노트를 백그라운드로 올려요. relay는 900초마다 `sync()`도 해요. `kb.py`의 노트 색인 캐시는 `(디렉터리, 파일명, mtime_ns, 크기)` 지문으로 같은 초 안의 수정도 바로 알아채요.
 
 ## 보조 프론티어 모델 풀
 - **세 개의 보조 프론티어 모델:** 이 서버에서 헤드리스로 도는 보조 프론티어 모델이 세 개예요. `frontier/pool.py`가 그때그때 여유가 있는 쪽을 골라 일을 맡겨요.

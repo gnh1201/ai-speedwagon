@@ -21,8 +21,9 @@
 - **맞추기(`sync`).** 받기를 한 뒤 올리기를 해요. 한쪽에서 지운 파일은 다른 쪽에서 지우지 않아요.
 - **안전.** 받은 파일은 임시 파일에 쓴 뒤 `os.replace`로 바꾸고, `os.utime`으로 원격 시각을 맞춰요. 기본 `knowledge/` 동기화는 `.r2-sync.lock` 권고 잠금을 써요. 점 파일, 임시 파일, 경로 탈출, `.md`가 아닌 파일, 이름에 `.bak`이 있거나 `.tmp`로 끝나는 파일은 건너뛰어요. 저장소에 닿지 않거나 자격 증명이 없어도 검색과 리서치는 멈추지 않아요(fail-open).
 - **언제.** relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 `pull()`해요. 리서치 작업은 워커를 띄우기 전에 `pull()`, 워커가 끝난 뒤 `push()`하고(보조 프론티어 모델이 하나도 실행되지 않았으면 올리기는 건너뜀) `runs.jsonl`에 `r2_pulled` / `r2_pushed`를 남겨요. 워커 환경에서는 `R2_`로 시작하는 변수를 빼요.
-- **명령.** `python3 r2_notes.py status|pull|push|sync`. `status`는 비밀값 없이 켜짐 여부, 로컬·원격 개수, 자격 증명 출처를 보여 줘요.
+- **명령.** `python3 r2_notes.py status|pull|push|sync|bootstrap`. `bootstrap`은 `knowledge/`가 비어 있을 때만 R2에서 노트를 받아요. `status`는 비밀값 없이 켜짐 여부, 로컬·원격 개수, 자격 증명 출처를 보여 줘요.
 - **설정.** `r2_notes_enabled`(기본 true, false면 끔), `r2_account_id`, `r2_bucket`, `r2_prefix`(기본 `knowledge/`), `r2_kv_vault`, `r2_kv_access_key_secret`, `r2_kv_secret_key_secret`, `r2_timeout_s`(기본 20초).
+- **캐시·즉시 복원·쓰기 반영 (2026-12-21).** `kb.py`는 노트 색인을 `(디렉터리, 파일명, mtime_ns, 크기)` 지문으로 캐시해서 같은 초 안의 수정도 바로 다시 읽어요. `knowledge/`가 없거나 `.md` 노트가 하나도 없으면 `r2_notes.bootstrap_if_empty()`가 R2 `knowledge/`에서 노트를 받아요(`start.sh`, `api_server.py` 기동, `kb._load()`; 단일 실행 락과 실패 뒤 60초 쿨다운). 리서치 대기열 항목이 노트를 남기거나 응답 불가 안내 기록이 노트를 쓰면 `r2_notes.schedule_push()`가 몇 초 뒤 바뀐 노트를 백그라운드로 올려요(여러 번 불러도 한 번으로 합침, fail-open). relay는 900초마다 `r2_notes.sync()`로 노트를 맞춰요.
 - **테스트.** `venv/bin/python test_r2_notes.py`(8개).
 
 ## 검색 (`kb.py`)
@@ -151,3 +152,5 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
 - **쓰기 경로(Write-through, Fail-open):** 로컬 SQLite·마크다운 파일에 먼저 기록해 응답 지연을 막고, 백그라운드에서 D1(바인드 파라미터 100개 제한을 지키는 다중 행 배치 업서트)과 R2(ETag/MD5 비교로 중복 전송 생략)에 비동기 반영해요. 원격 장애 시에는 `dirty` 플래그만 남기고 다음 주기(`d1_sync_interval_s`, 기본 300초; 리서치 노트 900초)에 재시도해요.
 - **콜드스타트 즉시 복원:** `start.sh`·`relay.py`·`api_server.py` 기동 시와 `search_store.relevant()`·`page_markdown.page_passages()`·`kb._load()` 첫 호출 시 로컬 데이터가 비어 있으면 단일 실행 락과 실패 쿨다운(60초) 보호 아래 D1·R2에서 자동으로 복원해요. `.md` 원문은 기동 시 일괄 다운로드하지 않고 `page_markdown.read_page()` 호출 시에만 R2에서 온디맨드로 받아 로컬 캐시에 저장해요.
 - **인증·보안:** R2 키와 D1 API 토큰(`cloudflare-d1-api-token`)은 클라우드 비밀 저장소에서 메모리로만 읽으며 로그·문서·저장소에 남기지 않아요.
+- **운영 상태 (2026-12-21):** D1·R2 동기화는 실제로 켜져 있어요. 런타임은 `cloudflare-d1-api-token`으로 D1에 연결하고, 로컬과 D1의 5개 테이블 건수가 같아요(`queries` 29, `results` 122, `qr` 135, `pages` 122, `chunks` 1,917). R2 `search-pages/`에는 변환된 Markdown 73개가 있어요. 빈 디렉터리에서 D1 복원은 약 4.4초가 걸렸고, 복원 직후 누적 결과 검색과 저장 페이지 근거 생성이 바로 동작했으며, 로컬에 없는 페이지 전문은 R2에서 받아 왔어요.
+- **명령:** `venv/bin/python d1_search_store.py status|push [--full]|pull [--full]|sync|bootstrap`, `venv/bin/python r2_pages.py status|push|pull|sync`. 테스트: `venv/bin/python test_d1_r2_cache.py`(6개).

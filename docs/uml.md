@@ -53,7 +53,7 @@ sequenceDiagram
       F-->>RI: 의도 요약
       RI-->>G: intent_hint (실패 시 없음)
       G->>LF: local_first.answer 또는 kb_answer.try_answer (intent_hint 포함)
-      LF->>LF: kb.retrieve 노트 · search_store · page_markdown 근거 모으기
+      LF->>LF: kb.retrieve 노트 · search_store · page_markdown 근거 모으기 (본문의 공개 URL 저장·재활용 포함, 빈 저장소는 D1에서 복원)
       LF->>M: 노트 · 검색 발췌 · [요청 의도 분석 (참고용)]로 답변 생성
       M-->>LF: 답변
       LF->>LF: 규칙 검사 · 출력 가드
@@ -121,7 +121,8 @@ classDiagram
     +research_queue_loop() 15초마다 항목을 찾아 DBOS에 넣음
     +local_fallback_loop() JSONL 대체 항목을 DBOS로 옮김
     +page_markdown_poll_loop() 페이지 변환 워크플로 넣기
-    +_startup_r2_pull() 기동 때 노트를 백그라운드로 받음
+    +_startup_r2_pull() 기동 때 노트를 백그라운드로 받고, 빈 검색 저장소를 D1에서 복원
+    +_cloud_sync_loop() 300초마다 D1, 900초마다 노트 동기화
   }
   class gate_py {
     <<gate.py>>
@@ -159,14 +160,17 @@ classDiagram
     +retrieve() BM25 노트 검색
     +retrieve_file() 노트 하나로 범위 제한
     +build_brief() 웨이크 브리프
+    +_load() 지문 캐시, 빈 knowledge/는 R2에서 복원
   }
   class search_store_py {
     <<search_store.py>>
     +search() Perplexity Search API, 캐시와 요청 한도
     +_serpapi_api() 복수의 검색엔진 failover, 결과 정규화와 쿨다운
     +serpapi_api_key() 보조 검색 비밀 저장소 키, 0600 파일과 메모리 캐시
-    +relevant() 쌓인 결과에서 관련 항목
+    +relevant() 쌓인 결과에서 관련 항목, LRU 캐시 64건·60초
     +context_block() 검색 근거 블록
+    +extract_user_urls() 본문의 공개 URL 추출과 안전 검사
+    +record_user_urls() 사용자가 적은 URL 저장
   }
   class page_markdown_py {
     <<page_markdown.py>>
@@ -175,6 +179,7 @@ classDiagram
     +set_wake_callback() 변환 요청을 DBOS 큐로 보냄
     +_spawn_batch() nice -n 10 별도 프로세스로 변환
     +set_busy() 답변 중 변환 멈춤
+    +read_page() 페이지 전문, 없으면 R2에서 온디맨드
   }
   class research_queue_py {
     <<research_queue.py>>
@@ -197,7 +202,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() gate_config.json 검증, 잘못되면 마지막 정상 설정
-    +GateConfig 유효한 설정 키 254개, 모르는 키 거부
+    +GateConfig 유효한 설정 키 266개, 모르는 키 거부
     +check_payload() DBOS 워크플로 페이로드 검증
     +decode_jsonl_line() JSONL 대기열 행 검증
   }
@@ -218,7 +223,7 @@ classDiagram
     <<api_server.py>>
     +handle_health() 비인증 헬스체크
     +handle_models() 모델 목록 조회, speedwagon만 (/v1/models, 별칭 /models)
-    +handle_model_retrieve() 단건 모델 조회, speedwagon 외에는 404 (/v1/models/{id}, /models/{id})
+    +handle_model_retrieve() 단건 모델 조회, speedwagon 외에는 404 (/v1/models/:id, /models/:id)
     +handle_options() CORS 사전 요청, 인증 없이 204
     +cors_middleware() Origin 요청에 CORS 헤더 추가
     +handle_chat_completions() 채팅 완성·SSE 스트리밍, speedwagon 외 모델은 400
@@ -236,10 +241,35 @@ classDiagram
     +push() 바뀐 노트를 객체 저장소에 올리기
     +sync() 받기 다음 올리기
     +status() 비밀값 없는 상태 요약
+    +bootstrap_if_empty() 빈 knowledge/를 R2에서 복원
+    +schedule_push() 노트 쓰기 뒤 백그라운드 올리기
+  }
+  class d1_search_store_py {
+    <<d1_search_store.py>>
+    +mark_dirty() 로컬 쓰기 뒤 백그라운드 D1 반영 예약
+    +sync() 증분 올리기·받기
+    +bootstrap_if_empty() 빈 로컬 검색 저장소를 D1에서 복원
+    +status() 비밀값 없는 상태 요약
+  }
+  class r2_pages_py {
+    <<r2_pages.py>>
+    +schedule_upload_page() 변환된 페이지를 R2에 백그라운드 올리기
+    +ensure_local_page() 로컬에 없는 페이지를 R2에서 받기
+    +enforce_local_cache_cap() 로컬 pages/ 상한 200 MB·2,000개
+  }
+  class d1_db {
+    <<Cloudflare D1 speedwagon-search>>
+    +queries, results, qr, pages, chunks
+  }
+  class r2_bucket {
+    <<Cloudflare R2 speedwagon>>
+    +knowledge/ 연구 노트
+    +search-pages/ 변환 Markdown
   }
 
   relay_py --> gate_py : gate.decide
   relay_py ..> r2_notes_py : 기동 때 pull
+  relay_py ..> d1_search_store_py : 기동 때 복원, 주기 동기화
   relay_py --> research_queue_py : enqueue, 대상 조회
   relay_py --> dbos_runtime_py : launch, 워크플로 넣기
   dbos_runtime_py --> research_queue_py : 대기열 상태 조회·기록
@@ -247,7 +277,8 @@ classDiagram
   research_queue_py --> schemas_py : JSONL 행 검증
   api_server_py --> schemas_py : gate_config.json 검증
   api_server_py --> kb_py : build_brief
-  api_server_py ..> search_store_py : search (speedwagon, 노트가 부족할 때)
+  api_server_py ..> search_store_py : search (speedwagon, 노트가 부족할 때), relevant, 사용자 URL
+  api_server_py ..> d1_search_store_py : 기동 때 복원
   gate_py --> schemas_py : gate_config.json 검증
   search_store_py --> schemas_py : gate_config.json 검증
   selfmod_py ..> schemas_py : gate_config.json 검증
@@ -263,7 +294,7 @@ classDiagram
   gate_py --> research_queue_py : 확인 답글 문구
   request_intent_py --> gate_py : _chat, _llm_lock
   local_first_py --> kb_py : retrieve
-  local_first_py --> search_store_py : search, relevant
+  local_first_py --> search_store_py : search, relevant, 사용자 URL
   local_first_py --> page_markdown_py : prefetch, context_block
   local_first_py --> kb_answer_py : try_answer
   kb_answer_py --> kb_py : retrieve, retrieve_file
@@ -272,10 +303,17 @@ classDiagram
   research_queue_py --> kb_answer_py : relay가 넘긴 answer_from_note 콜백
   research_queue_py --> research_gate_py : post_wake
   r2_notes_py --> schemas_py : gate_config.json 검증
+  search_store_py ..> d1_search_store_py : mark_dirty, 비어 있으면 복원
+  page_markdown_py ..> r2_pages_py : 변환 뒤 올리기, 온디맨드 받기
+  kb_py ..> r2_notes_py : 빈 knowledge/ 복원
+  d1_search_store_py --> d1_db : HTTP API 업서트·조회
+  r2_pages_py --> r2_bucket : search-pages/
+  r2_notes_py --> r2_bucket : knowledge/
 ```
 
 - `relay.py`는 이름 호출(`name_call.py`), 끼어들기(`interject.py`), 답변 언어(`lang.py`), 답글 게시(`reply.py`)도 불러요. 여기서는 답변 경로의 핵심 모듈만 그렸어요.
 - `selfmod.py`는 소유자의 봇 수정 요청만 처리하고, 기준 커밋을 기록한 뒤 검증을 통과한 변경을 git으로 커밋·푸시하며 실패하면 git으로 되돌려요([operations](operations.md)).
+- `d1_search_store.py`와 `r2_pages.py`는 로컬 검색 저장소·변환 페이지를 Cloudflare D1(`speedwagon-search`)과 R2(`search-pages/`)에 영구 보관하고, 로컬이 비어 있으면 복원해요. 답변 경로는 로컬 캐시만 읽어요([knowledge-and-research](knowledge-and-research.md)의 "Cloudflare D1·R2 영구 저장" 절).
 - `r2_notes.py`는 로컬 `knowledge/`와 S3 호환 객체 저장소(Cloudflare R2)를 맞춰요. relay는 기동 때 `pull()`하고, 리서치 작업(`research/run.py`)은 실행 전 `pull()`, 실행 뒤 `push()`해요.
 - `search_store.py`는 Perplexity Search API에 더해 복수의 검색엔진 failover를 써요. 보조 검색이 실패하면 조용히 무시하고, 429·할당량·인증 오류 뒤에는 15분 동안 부르지 않아요([knowledge-and-research](knowledge-and-research.md)의 "SerpApi 검색 제공자" 절).
 

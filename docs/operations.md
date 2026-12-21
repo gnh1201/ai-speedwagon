@@ -15,7 +15,8 @@ tail -f relay.log
 - **relay만 재시작:** relay.py 프로세스만 종료하면 워치독이 약 30–50초 안에 같은 환경으로 다시 띄워요.
 - **전체 재시작:** 워치독과 relay를 모두 종료한 뒤 `./start.sh`.
 - 박스가 교체·재부팅되어 워치독이 사라졌다면 환경 변수가 있는 셸에서 `./start.sh`를 다시 실행해요. relay가 뜨면 객체 저장소에서 연구 노트를 백그라운드로 받아 로컬 `knowledge/`를 되돌려요(`r2_notes.py`, fail-open).
-- 노트 동기화 상태와 수동 실행: `python3 r2_notes.py status|pull|push|sync`.
+- 노트 동기화 상태와 수동 실행: `python3 r2_notes.py status|pull|push|sync|bootstrap`.
+- `start.sh`는 워치독을 띄우기 전에 `r2_notes.py bootstrap`과 `d1_search_store.py bootstrap`을 실행해요. 로컬 `knowledge/`나 검색 저장소가 비어 있으면 R2·D1에서 자동으로 복원하고, 이미 데이터가 있거나 원격에 닿지 않아도 기동을 막지 않아요. 검색 저장소 복원 상태와 수동 실행: `venv/bin/python d1_search_store.py status|sync|bootstrap`.
 - 설정(`gate_config.json`)은 **핫 리로드**라서 대부분 재시작이 필요 없어요.
 - 파이썬 가상환경은 `python3 -m venv venv && venv/bin/pip install discord.py requests`로 다시 만들 수 있어요. 페이지 변환에는 PDF를 지원하는 MarkItDown도 필요해요(`page_markdown.py`). 필요한 패키지는 `requirements.txt`에 버전을 고정해 두었고, 가상환경이 없거나 깨졌으면 봇을 띄울 때 `ensure-env.sh`가 자동으로 다시 만들어요. Perplexity API 키는 권한 600 파일에서 읽어요.
 
@@ -103,6 +104,8 @@ tail -f relay.log
 | `test_api_server.py` (프로젝트 루트) | Chat Completions 호환 HTTP API: 인증, 모델 라우팅, `speedwagon` 외 모델 거부, 스트리밍, 웹 검색, 자동 제목 라우팅, CoT 지시·턴별 리마인더·`<think>\n` 프리필과 복원(중복 없음), `<think>` 기록, `/models` 별칭·단건 모델 조회·CORS 사전 요청 (모의 업스트림) |
 | `test_discord_reasoning.py` (프로젝트 루트) | Discord 숨김 추론: `gate.strip_reasoning`의 닫힌·닫히지 않은·프리필·남은 태그 처리, `gate.reasoning_leak`, 노트 답변의 숨김 CoT와 판정 프롬프트 재구성, 추론 누출 시 게시 차단 (9개) |
 | `test_serpapi_search.py` (프로젝트 루트) | 복수의 검색엔진 failover: 결과 정규화와 캐시, 429·할당량 오류 뒤 15분 쿨다운, 500·시간 초과·깨진 JSON·키 없음에서 무시, 키 노출 없음, fallback·merge 모드, 키 파일 0600과 저장소 갱신, 리서치 워커의 `SERPAPI` 환경 변수 제거 (8개, 임시 폴더, 네트워크·모델·디스코드 호출 없음) |
+| `test_user_urls.py` (프로젝트 루트) | 사용자가 적은 URL: 추출·끝 문장부호 정리, 내부·사설 주소와 Discord CDN 제외, 저장과 기존 제목 유지, Discord 로컬 답변·API 재활용 |
+| `test_d1_r2_cache.py` (프로젝트 루트) | D1·R2 동기화, 3단계 캐시, 콜드스타트 복원, R2 페이지 온디맨드 받기와 로컬 캐시 상한 (6개, 모의 D1·R2, 외부 네트워크 호출 없음) |
 
 작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
 
@@ -210,6 +213,8 @@ Git으로 옮기기 전의 백업 번호로 남긴 변경은 코드 저장소를
 | 2026-12-21 · API 모델을 `speedwagon`만으로 제한 | API가 외부에 노출하고 받아들이는 모델을 `speedwagon` 하나로 줄임. `GET /v1/models`·`GET /models`는 `speedwagon`만 돌려주고, 단건 조회 `GET /v1/models/{id}`·`GET /models/{id}`는 `speedwagon`만 200이며 내부 실행 모델 ID `gemma-4-12b-it`·`frognano-4b-2609`를 포함한 다른 ID는 404 `model_not_found`임. `POST /v1/chat/completions`는 `speedwagon`(또는 `model` 생략)만 받고, 다른 모델 ID는 HTTP 400 `model_not_found`(`Unknown model '...'. Available models: speedwagon.`)으로 업스트림 호출 전에 거부함. 내부 실행 모델을 직접 중계하던 경로는 제거했고, `speedwagon` 내부 라우팅(지식 노트, FrogNano-4B-2609 검색 판단·의도 분류·자동 제목, Gemma 4 12B IT 답변과 `<think>` 프리필·기록)은 그대로임. `test_api_server.py` 64개, `test_schemas.py` 5개 통과. 롤백: 이전 커밋으로 되돌림 |
 | 2026-12-21 · API의 누적 검색 결과·저장 페이지 재활용 | `api_server.py`가 Discord 로컬 답변처럼 `search_store.relevant()`의 누적 검색 결과와 `page_markdown.context_block()`의 저장 페이지 본문 단락을 `speedwagon` 컨텍스트에 넣어요. 검색 여부와 관계없이 적용하고, 질문과 내용어를 공유하지 않는 누적 결과는 빼며, 답변 전에 페이지를 미리 받느라 기다리지 않아요. 실패하면 요약 블록으로 돌아가요. `api_server.log`의 `speedwagon context` 줄에 `stored_hits`와 `pages_used`를 남겨요 |
 | 2026-12-21 · Cloudflare Tunnel 상태 점검 | `watchdog.sh`가 30초마다, `cloudflared`가 실행 중이고 로컬 `127.0.0.1:8093/health`가 200일 때만 공개 `/health`를 확인해요. 연속 2회 실패하고 마지막 재시작 뒤 120초 이상 지났을 때만 멈춘 `cloudflared`를 SIGTERM(필요하면 SIGKILL)으로 끝내고 같은 명령으로 다시 띄우며, `watchdog.log`에 기록해요 |
+| 2026-12-21 · 사용자가 적은 URL 저장·재활용 | 메시지 본문에 직접 적은 공개 `http(s)` URL을 `search_store.extract_user_urls()`(메시지당 최대 3개, Discord 첨부 CDN·내부 이름·사설·루프백·링크로컬·예약 IP·인증정보 포함 URL 등을 DNS 없이 제외)로 골라 `record_user_urls()`로 `results` 표에 저장하고 백그라운드 페이지 변환을 깨움. 실제 수집 때는 `page_markdown`이 리다이렉트마다 DNS로 공개 주소인지 다시 확인함. Discord 로컬 답변(`local_first.py`)은 기존 미리 처리 한도 안에서 먼저 변환하고, API(`api_server.py`)는 기다리지 않고 백그라운드 변환에 맡기며 로그에 `user_urls` 개수를 남김. 두 경로 모두 저장된 기록을 검색 결과 앞에 합쳐 이미 변환된 페이지를 바로 씀. 테스트 `test_user_urls.py` |
+| 2026-12-21 · Cloudflare D1·R2 영구 저장, 3단계 캐시, 콜드스타트 복원 | 새 모듈 `d1_search_store.py`(D1 `speedwagon-search`의 `queries`·`results`·`qr`·`pages`·`chunks`)와 `r2_pages.py`(R2 `search-pages/`의 변환 Markdown)를 추가함. 로컬 쓰기는 먼저 끝내고 백그라운드에서 D1·R2에 반영하며(fail-open), L1 메모리 토큰 인덱스와 `relevant()` LRU(64건·60초), L2 로컬 SQLite와 온디맨드 `pages/*.md`(200 MB / 2,000개 상한), L3 D1·R2의 3단계 캐시를 둠. `start.sh`·relay·`api_server.py` 기동과 첫 조회 때 로컬이 비어 있으면 D1에서 자동 복원함. 리서치 노트는 `kb.py` 지문 캐시(`mtime_ns`·크기), 빈 `knowledge/`의 R2 자동 복원, 노트 쓰기 뒤 `schedule_push()` 백그라운드 올리기를 추가함. relay는 300초마다 D1, 900초마다 노트를 동기화함. `GateConfig`의 유효한 설정 키는 12개가 더해져 266개가 됨. 테스트 `test_d1_r2_cache.py` 6개. 롤백: `d1_search_enabled`·`r2_pages_enabled`를 false로 |
 
 ### 최근 변경 설명
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
@@ -318,3 +323,4 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
   - `venv/bin/python r2_notes.py status|pull|push|sync|bootstrap`
 - **단위 테스트:** `venv/bin/python -m unittest test_d1_r2_cache.py test_r2_notes.py -v` (모의 D1/R2 사용, 외부 네트워크 호출 없음).
 - **비밀 저장소 키:** R2는 기존 액세스 키·시크릿 키를 재사용하며, D1 런타임 동기화에는 클라우드 비밀 저장소의 `cloudflare-d1-api-token`(Account → D1 → Edit 권한)을 사용해요.
+- **운영 상태:** D1 런타임 동기화는 켜져 있고 연결이 확인됐어요. `d1_search_store.py status`는 `cloudflare-d1-api-token`으로 인증하고, 로컬과 D1의 5개 테이블 건수가 같아요.
