@@ -202,7 +202,7 @@ classDiagram
   class schemas_py {
     <<schemas.py>>
     +load_gate_config() validate gate_config.json, keep last-known-good on error
-    +GateConfig 266 valid configuration keys, unknown keys rejected
+    +GateConfig 276 valid configuration keys, unknown keys rejected
     +check_payload() validate DBOS workflow payloads
     +decode_jsonl_line() validate JSONL queue rows
   }
