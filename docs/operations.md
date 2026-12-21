@@ -61,7 +61,7 @@ tail -f relay.log
 | `frontier/` | 풀 기록: `usage.json`(모델별 사용률·쿨다운), `dispatch-log.jsonl`(선택·건너뜀·대체 경로 이유), `local-fallback-queue.jsonl`(코드 요청 로컬 대체 큐), `routine-state.json`(마지막 루틴 전달 결과), `logs/`(실행별 전체 출력) |
 | `reply-origin.json` | 사용자 메시지를 프론티어 쪽이 답했는지 로컬이 답했는지와 코드 요청 여부의 기록(최대 300건, 후속 상속용). 본문은 저장하지 않아요 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
-| `api_server.log` | Chat Completions 호환 HTTP API 요청 기록: `POST /v1/chat/completions`의 모델, 스트리밍 여부, 상태, `speedwagon` 라우팅(`route=gemma`, `route=frognano_title(rule)`·`route=frognano_title(frognano)`), 검색 판단 값, 누적 검색 결과·저장 페이지 사용량(`stored_hits`, `pages_used`), 요청 의도 요약(`intent_hint_chars`, `intent_hint_why`), `<think>` 상태(`think=yes(Nc)`·`think=unclosed(Nc)`·`think=no`·`think=skip`), 걸린 시간. 모델 목록·단건 조회(`GET /v1/models`, `/models`, `/v1/models/{id}`, `/models/{id}`)의 경로·상태 코드·모델 수·걸린 시간. 요청·응답 원문과 인증 키는 남기지 않아요 |
+| `api_server.log` | Chat Completions 호환 HTTP API 요청 기록: `POST /v1/chat/completions`의 모델, 스트리밍 여부, 상태, `speedwagon` 라우팅(`route=gemma`, `route=frognano_title(rule)`·`route=frognano_title(frognano)`), 검색 판단 값, 누적 검색 결과·저장 페이지 사용량(`stored_hits`, `pages_used`), 요청 의도 요약(`intent_hint_chars`, `intent_hint_why`), 클라이언트 연결 끊김(`client_disconnected stage=<단계>`, 끊긴 준비·업스트림 단계), `<think>` 상태(`think=yes(Nc)`·`think=unclosed(Nc)`·`think=no`·`think=skip`), 걸린 시간. 모델 목록·단건 조회(`GET /v1/models`, `/models`, `/v1/models/{id}`, `/models/{id}`)의 경로·상태 코드·모델 수·걸린 시간. 요청·응답 원문과 인증 키는 남기지 않아요 |
 | 로컬 모델 로그 | 모델 서버별 로그와 keepalive 로그 |
 
 문제 추적은 보통 `gate-log.jsonl`에서 메시지 하나의 `reason`과 단계를 따라가면 돼요.
@@ -107,7 +107,7 @@ tail -f relay.log
 | `test_dbos_runtime.py` (프로젝트 루트) | DBOS 영속 파이프라인: 리서치 후속 답변·로컬 대체·페이지 변환 전체 흐름, 재시작 뒤 끝난 모델 단계를 다시 실행하지 않는 복구, 중복 전송 차단, 타임아웃 재시도, `concurrency=1` 직렬화 (7개, 임시 SQLite, 모델·디스코드 호출 없음) |
 | `test_schemas.py` (프로젝트 루트) | msgspec 스키마 검증: 라이브 `gate_config.json` 통과와 파일과 같은 사전 반환, 오타 키일 때 마지막 정상 설정 유지와 수정 시각마다 한 번 기록, 타입 오류 거부·처음 기동 시 기본값 대체·깨진 JSON, DBOS 페이로드 검증·거부, JSONL 대기열 행 검증과 예전 행 호환 (5개, 임시 파일, 모델·디스코드 호출 없음) |
 | `test_r2_notes.py` (프로젝트 루트) | 객체 저장소 노트 동기화: 경로 검사, SigV4 서명, pull/push/sync 수렴, fail-open, 0600 강제, 리서치 워커의 `R2_` 환경 변수 제거 (8개, 임시 폴더, 네트워크·모델·디스코드 호출 없음) |
-| `test_api_server.py` (프로젝트 루트) | Chat Completions 호환 HTTP API: 인증, 모델 라우팅, `speedwagon` 외 모델 거부, 스트리밍, 웹 검색, 자동 제목 라우팅, CoT 지시·턴별 리마인더·`<think>\n` 프리필과 복원(중복 없음), `<think>` 기록, `/models` 별칭·단건 모델 조회·CORS 사전 요청 (모의 업스트림) |
+| `test_api_server.py` (프로젝트 루트) | Chat Completions 호환 HTTP API: 인증, 모델 라우팅, `speedwagon` 외 모델 거부, 스트리밍, 웹 검색, 자동 제목 라우팅, CoT 지시·턴별 리마인더·`<think>\n` 프리필과 복원(중복 없음), `<think>` 기록, 스트리밍 조기 SSE 헤더·`: keep-alive`, 클라이언트 연결 끊김 시 중단, `/models` 별칭·단건 모델 조회·CORS 사전 요청 (모의 업스트림) |
 | `test_discord_reasoning.py` (프로젝트 루트) | Discord 숨김 추론: `gate.strip_reasoning`의 닫힌·닫히지 않은·프리필·남은 태그 처리, `gate.reasoning_leak`, 노트 답변의 숨김 CoT와 판정 프롬프트 재구성, 추론 누출 시 게시 차단 (9개) |
 | `test_serpapi_search.py` (프로젝트 루트) | 복수의 검색엔진 failover: 결과 정규화와 캐시, 429·할당량 오류 뒤 15분 쿨다운, 500·시간 초과·깨진 JSON·키 없음에서 무시, 키 노출 없음, fallback·merge 모드, 키 파일 0600과 저장소 갱신, 리서치 워커의 `SERPAPI` 환경 변수 제거 (8개, 임시 폴더, 네트워크·모델·디스코드 호출 없음) |
 | `test_user_urls.py` (프로젝트 루트) | 사용자가 적은 URL: 추출·끝 문장부호 정리, 내부·사설 주소와 Discord CDN 제외, 저장과 기존 제목 유지, Discord 로컬 답변·API 재활용 |
@@ -333,3 +333,4 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 - **비밀 저장소 키:** R2는 기존 액세스 키·시크릿 키를 재사용하며, D1 런타임 동기화에는 클라우드 비밀 저장소의 `cloudflare-d1-api-token`(Account → D1 → Edit 권한)을 사용해요.
 - **운영 상태:** D1 런타임 동기화는 켜져 있고 연결이 확인됐어요. `d1_search_store.py status`는 `cloudflare-d1-api-token`으로 인증하고, 로컬과 D1의 5개 테이블 건수가 같아요.
 | 2026-12-21 · API 일반 답변의 요청 의도 판단과 Discord 경로 맞춤 | 자동 제목 요청이 아닌 일반 `speedwagon` 답변 요청에서 FrogNano-4B-2609(`request_intent.py`)가 요청 의도를 한 문장으로 요약해 마지막 사용자 메시지에 참고 블록으로 붙임(자동 제목·단순 인사·계산·`frognano_intent_to_gemma` 끔은 건너뜀, fail-open). Discord 경로와 맞춰 시스템 메시지에 정체성 가드 지시와 오늘 날짜를 넣고, 답변 전에 `page_markdown.prefetch()`로 상위 페이지를 미리 변환함 |
+| 2026-12-21 · API 스트리밍 조기 응답과 연결 끊김 시 중단 | `stream: true`는 인증·검증 직후 SSE 헤더와 `: keep-alive` 주석을 바로 보내고(이후 첫 데이터 전까지 5초마다), 준비 단계와 첫 토큰 대기가 길어도 첫 바이트가 곧바로 도착하게 함. 401·400은 이전처럼 SSE 전에 JSON 오류. SSE 헤더 뒤 업스트림 오류는 SSE 오류 이벤트와 `data: [DONE]`으로 끝냄. `stream: true`·`false` 모두 0.25초마다 클라이언트 연결을 확인해 끊기면 작업을 취소하고, 준비 단계 사이에서도 확인해 다음 단계를 건너뜀. 취소 시 FrogNano-4B-2609·Gemma 4 12B IT 연결이 닫혀 슬롯이 바로 비워짐. API 요청 의도 요약은 취소 가능한 `aiohttp` 비동기 호출로 바꿈. 끊김은 `api_server.log`에 `client_disconnected stage=... elapsed_ms=...`로 기록 |
