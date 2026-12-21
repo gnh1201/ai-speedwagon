@@ -22,6 +22,13 @@ tail -f relay.log
 ## 워치독 (`watchdog.sh`)
 30초마다: relay 프로세스 확인 + `heartbeat` 파일이 180초 넘게 낡았으면 종료 후 재시작(띄우기 직전에 `ensure-env.sh`로 환경 복원) → 사용량 안내 스크립트 확인 → 로컬 모델 서버 기동 스크립트 호출(FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → 45분 리서치 갱신 스크립트 확인(없으면 띄움) → keepawake 확인. `keepawake.sh`는 기기가 멈췄던 시간 공백을 로그로 남겨요.
 
+### Cloudflare Tunnel 상태 점검 (2026-12-21)
+`cloudflared` 프로세스는 살아 있는데 엣지 연결이 끊겨 공개 주소가 `530`(오류 1033)을 돌려주는 경우가 있어요. 프로세스 존재만 보는 확인으로는 이런 상태를 되살릴 수 없어서, `watchdog.sh`가 30초 주기마다 터널 상태도 점검해요.
+- **점검 조건:** `cloudflared`가 설정되어 실행 중이고, 로컬 `http://127.0.0.1:8093/health`가 200일 때만 공개 `https://speedwagon.catswords.net/health`를 확인해요(`curl`, 최대 8초). 로컬 API 서버가 재시작 중이거나 꺼져 있으면 터널 탓으로 보지 않고 건너뛰며, 연속 실패 횟수를 0으로 되돌려요.
+- **재시작 조건:** 공개 확인이 200이 아니면(530, 연결 실패 등) 연속 실패로 세요. 200이 나오면 0으로 되돌려요. 연속 2회 실패했고 마지막 터널 재시작 뒤 120초 이상 지났을 때만 `cloudflared`를 다시 띄워요.
+- **재시작 방법:** 멈춘 `cloudflared`에 SIGTERM을 보내고 최대 10초 기다린 뒤, 남아 있으면 SIGKILL로 끝내고, 기존과 같은 명령(`cloudflared tunnel --protocol http2 run --token-file ...`)으로 새로 띄워 `cloudflared.log`에 이어 기록해요.
+- **기록:** 실패·복구·건너뜀·재시작 때마다 `watchdog.log`에 `cloudflared health failed (http=530, streak=2) -> restarting cloudflared` 같은 줄을 남겨요. 토큰 값은 남기지 않아요.
+
 ### 워치독 루틴 (2026-12-13)
 `watchdog.sh`가 30초마다 프로세스를 살리는 일을 한다면, 워치독 루틴은 10분마다(채널 메시지가 없던 03–07시 제외) 더 넓게 살펴봐요. 소유자 요청으로 추가했어요.
 - **점검:** 비정상 종료(프로세스·로컬 모델 서버·heartbeat, 로그의 오류, 끝나지 않거나 실패한 리서치 실행), 멈춘 대기(주인 없는 락, 20분 넘게 답이 없는 대기열·로컬 대체 대기열 항목, 시간 초과를 넘긴 엔진 프로세스), 느린 응답(120초 넘는 결정, 300초 넘는 프론티어 전달).
@@ -202,6 +209,7 @@ Git으로 옮기기 전의 백업 번호로 남긴 변경은 코드 저장소를
 | 2026-12-21 · API 모델 목록 별칭·단건 조회·CORS | `api_server.py`에 `GET /models` 별칭, 단건 모델 조회 `GET /v1/models/{id}`·`GET /models/{id}`(없는 모델은 404 `model_not_found`), 인증 없이 데이터 없이 `204`를 주는 CORS 사전 요청 `OPTIONS`, `Origin` 헤더가 있는 응답의 CORS 헤더, 모델 목록·단건 조회의 `api_server.log` 기록을 추가함. 이때 모델 목록은 `speedwagon`, `gemma-4-12b-it`, `frognano-4b-2609`를 돌려줌(이후 `speedwagon`만으로 제한). 같은 날 끊긴 `cloudflared` 터널을 재시작해 공개 HTTPS 주소의 `GET /v1/models`가 다시 응답함 |
 | 2026-12-21 · API 모델을 `speedwagon`만으로 제한 | API가 외부에 노출하고 받아들이는 모델을 `speedwagon` 하나로 줄임. `GET /v1/models`·`GET /models`는 `speedwagon`만 돌려주고, 단건 조회 `GET /v1/models/{id}`·`GET /models/{id}`는 `speedwagon`만 200이며 내부 실행 모델 ID `gemma-4-12b-it`·`frognano-4b-2609`를 포함한 다른 ID는 404 `model_not_found`임. `POST /v1/chat/completions`는 `speedwagon`(또는 `model` 생략)만 받고, 다른 모델 ID는 HTTP 400 `model_not_found`(`Unknown model '...'. Available models: speedwagon.`)으로 업스트림 호출 전에 거부함. 내부 실행 모델을 직접 중계하던 경로는 제거했고, `speedwagon` 내부 라우팅(지식 노트, FrogNano-4B-2609 검색 판단·의도 분류·자동 제목, Gemma 4 12B IT 답변과 `<think>` 프리필·기록)은 그대로임. `test_api_server.py` 64개, `test_schemas.py` 5개 통과. 롤백: 이전 커밋으로 되돌림 |
 | 2026-12-21 · API의 누적 검색 결과·저장 페이지 재활용 | `api_server.py`가 Discord 로컬 답변처럼 `search_store.relevant()`의 누적 검색 결과와 `page_markdown.context_block()`의 저장 페이지 본문 단락을 `speedwagon` 컨텍스트에 넣어요. 검색 여부와 관계없이 적용하고, 질문과 내용어를 공유하지 않는 누적 결과는 빼며, 답변 전에 페이지를 미리 받느라 기다리지 않아요. 실패하면 요약 블록으로 돌아가요. `api_server.log`의 `speedwagon context` 줄에 `stored_hits`와 `pages_used`를 남겨요 |
+| 2026-12-21 · Cloudflare Tunnel 상태 점검 | `watchdog.sh`가 30초마다, `cloudflared`가 실행 중이고 로컬 `127.0.0.1:8093/health`가 200일 때만 공개 `/health`를 확인해요. 연속 2회 실패하고 마지막 재시작 뒤 120초 이상 지났을 때만 멈춘 `cloudflared`를 SIGTERM(필요하면 SIGKILL)으로 끝내고 같은 명령으로 다시 띄우며, `watchdog.log`에 기록해요 |
 
 ### 최근 변경 설명
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.

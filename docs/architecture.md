@@ -157,7 +157,7 @@ FORWARD 답변은 보조 프론티어 모델 풀이 먼저 맡고 에이전트 �
 - **외부 노출:** `cloudflared tunnel --protocol http2 run --token-file ~/.config/discord-relay/cloudflared-<name>.token`으로 원격 관리 Cloudflare Tunnel을 실행해 HTTPS 트래픽을 `http://127.0.0.1:8093`으로 전달해요.
 
 ### 워치독 (`watchdog.sh`)
-30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, Chat Completions 호환 HTTP API 서버(`api_server.py`), `cloudflared` 터널(토큰 파일이 있을 때), 45분 리서치 갱신 스크립트, keepawake를 함께 살려 둬요. `start.sh`는 `api_server.py`·`cloudflared`와 워치독을 띄워요.
+30초마다 relay 프로세스와 하트비트를 확인해요. 프로세스가 없거나 하트비트가 180초 넘게 갱신되지 않으면 재시작하고, 사용량 안내 스크립트, 로컬 모델 서버, Chat Completions 호환 HTTP API 서버(`api_server.py`), `cloudflared` 터널(토큰 파일이 있을 때; 프로세스는 살아 있지만 공개 `/health`가 연속 2회 실패하면 120초 쿨다운을 두고 터널을 다시 띄움), 45분 리서치 갱신 스크립트, keepawake를 함께 살려 둬요. `start.sh`는 `api_server.py`·`cloudflared`와 워치독을 띄워요.
 
 ### 보조 스크립트
 - `reply.py` — 답글 게시. 이미 답했거나(중복), `--direct` 없이 120초 안에 같은 채널에 썼다면 건너뛰어요. 멘션은 사용자 멘션만 허용하고 `@everyone`, `@here`, 역할 멘션은 막아요. 답장 대상에게 알림은 가지 않아요.

@@ -157,7 +157,7 @@ Two more measures keep `<think>` from being skipped in long conversations. (1) *
 - **Public exposure:** `cloudflared tunnel --protocol http2 run --token-file ~/.config/discord-relay/cloudflared-<name>.token` runs a remotely-managed Cloudflare Tunnel forwarding HTTPS requests to `http://127.0.0.1:8093`.
 
 ### Watchdog (`watchdog.sh`)
-Checks the relay process and heartbeat every 30 seconds. If the process is gone or the heartbeat is older than 180 seconds, it restarts relay, and also keeps the usage-notice script, the local model servers, the Chat Completions-compatible HTTP API server (`api_server.py`), the `cloudflared` tunnel (when the token file exists), the 45-minute research refresh script, and keepawake running. `start.sh` launches `api_server.py`, `cloudflared`, and the watchdog if not already running.
+Checks the relay process and heartbeat every 30 seconds. If the process is gone or the heartbeat is older than 180 seconds, it restarts relay, and also keeps the usage-notice script, the local model servers, the Chat Completions-compatible HTTP API server (`api_server.py`), the `cloudflared` tunnel (when the token file exists; if the process is alive but the public `/health` fails 2 times in a row, the tunnel is restarted, with a 120-second cooldown), the 45-minute research refresh script, and keepawake running. `start.sh` launches `api_server.py`, `cloudflared`, and the watchdog if not already running.
 
 ### Helper scripts
 - `reply.py` — posts replies. It skips if the message was already answered (duplicate) or if, without `--direct`, it posted in the same channel within the last 120 seconds. Only user mentions are allowed; `@everyone`, `@here` and role mentions are blocked. The author of the replied-to message is not notified.
