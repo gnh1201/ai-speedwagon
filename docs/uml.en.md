@@ -150,7 +150,7 @@ classDiagram
   class kb_answer_py {
     <<kb_answer.py>>
     +try_answer() note answer generation, intent check, rule checks, judge
-    +_gen_note_answer() generate note answer with hidden <think> reasoning (3–5 lines), strip reasoning
+    +_gen_note_answer() generate note answer without CoT (thinking off), strip stray reasoning
     +answer_from_note() follow-up answer from that note after research
     +_decisions_judge() Perplexity Decisions API judge
     +try_list_answer() knowledge-list answer

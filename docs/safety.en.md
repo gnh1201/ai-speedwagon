@@ -12,7 +12,7 @@ Since 2026-12-21, the system message of regular answers from the Chat Completion
 4. The older name filter is still in place: answers containing other model or provider names, and questions aimed at the bot about its model or internals, still become FORWARD (the conservative side). In answers to messages where an AI product name is only a topic, using that name as a topic is allowed (the bot's own model names and statements about its own identity stay forbidden).
 
 ## Keeping reasoning out of Discord (2026-12-21)
-- Discord replies must never show reasoning. A note answer first reasons in a hidden `<think>` block (3–5 lines), but before posting `gate.strip_reasoning` removes closed, unclosed and opener-less `<think>`, `<thought>` and `<|channel>thought … <channel|>` blocks and any leftover tags. Greetings, small talk and media answers are cleaned by the same function.
+- Discord replies must never show reasoning. A note answer replies directly without CoT (the question's intent is supplied by the request-intent analysis from FrogNano-4B-2609), but if reasoning ever slips in, before posting `gate.strip_reasoning` removes closed, unclosed and opener-less `<think>`, `<thought>` and `<|channel>thought … <channel|>` blocks and any leftover tags. Greetings, small talk and media answers are cleaned by the same function.
 - A note answer is checked again at the end with `gate.reasoning_leak` and is not posted if a reasoning marker remains. Logs record only the reasoning state and character count, never the text.
 - Unlike Discord, the `<think>` block of the Chat Completions-compatible HTTP API (`speedwagon`, the only model that can be selected from outside) is shown to the calling client as is.
 

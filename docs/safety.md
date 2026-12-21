@@ -12,7 +12,7 @@ Chat Completions 호환 HTTP API(`speedwagon`)에는 2026-12-21부터 일반 답
 4. 오래된 이름 필터도 그대로 있어요: 다른 모델·제공사 이름이 들어간 답, 봇 자신을 향한 모델·내부 질문은 계속 FORWARD예요(보수적인 쪽). 다만 AI 제품 이름이 주제로만 나온 글의 답에서는 그 이름을 주제로 쓰는 것을 허용해요(봇 자신의 모델 이름과 자기 정체 표현은 계속 금지).
 
 ## 추론은 Discord에 보이지 않기 (2026-12-21)
-- Discord 답변에는 추론 내용이 보이면 안 돼요. 노트 답변은 숨김 `<think>` 블록(3–5줄)으로 먼저 추론하지만, 게시 전에 `gate.strip_reasoning`이 닫힌·닫히지 않은·여는 태그가 빠진 `<think>`·`<thought>`·`<|channel>thought … <channel|>` 블록과 남은 태그를 지워요. 인사·잡담·미디어 답변도 같은 함수로 정리해요.
+- Discord 답변에는 추론 내용이 보이면 안 돼요. 노트 답변은 CoT 없이 바로 답하지만(질문 의도는 FrogNano-4B-2609의 요청 의도 분석이 전달해요), 혹시 추론이 섞이면 게시 전에 `gate.strip_reasoning`이 닫힌·닫히지 않은·여는 태그가 빠진 `<think>`·`<thought>`·`<|channel>thought … <channel|>` 블록과 남은 태그를 지워요. 인사·잡담·미디어 답변도 같은 함수로 정리해요.
 - 노트 답변은 마지막에 `gate.reasoning_leak`으로 다시 확인하고, 추론 표시가 남아 있으면 올리지 않아요. 로그에는 원문 없이 추론 상태와 글자 수만 남아요.
 - Chat Completions 호환 HTTP API(`speedwagon`, 외부에서 고를 수 있는 유일한 모델)의 `<think>` 블록은 Discord와 달리 호출한 클라이언트에 그대로 보여 줘요.
 

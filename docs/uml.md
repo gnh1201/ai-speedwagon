@@ -150,7 +150,7 @@ classDiagram
   class kb_answer_py {
     <<kb_answer.py>>
     +try_answer() 노트 답변 생성, 의도 확인, 규칙 검사, 판정
-    +_gen_note_answer() 숨김 <think> 추론(3–5줄)으로 노트 답변 생성, 추론 제거
+    +_gen_note_answer() CoT 없이(thinking 끔) 노트 답변 생성, 섞인 추론 제거
     +answer_from_note() 리서치 뒤 그 노트로 후속 답변
     +_decisions_judge() Perplexity Decisions API 판정
     +try_list_answer() 지식 목록 답변
