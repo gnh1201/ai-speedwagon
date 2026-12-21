@@ -23,6 +23,12 @@ tail -f relay.log
 ## 워치독 (`watchdog.sh`)
 30초마다: relay 프로세스 확인 + `heartbeat` 파일이 180초 넘게 낡았으면 종료 후 재시작(띄우기 직전에 `ensure-env.sh`로 환경 복원) → 사용량 안내 스크립트 확인 → 로컬 모델 서버 기동 스크립트 호출(FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092) → 45분 리서치 갱신 스크립트 확인(없으면 띄움) → keepawake 확인. `keepawake.sh`는 기기가 멈췄던 시간 공백을 로그로 남겨요.
 
+### relay 중복 실행 방지 (2026-12-21)
+`relay.py`가 상대 경로(`venv/bin/python relay.py`)로 떠 있으면 절대 경로만 찾던 기존 `pgrep`이 이를 놓쳐 워치독이 `relay.py`를 하나 더 띄웠고, 두 프로세스가 같은 메시지에 안내를 두 번씩 보낸 적이 있어요. 이를 막기 위해 두 가지를 적용했어요.
+- **단일 인스턴스 락:** `relay.py`는 시작할 때 `relay.lock`에 배타적 `flock`(`LOCK_EX | LOCK_NB`)을 걸고, 프로세스 파일 디스크립터를 끝날 때까지 열어 둔 채 현재 PID를 적어요. 이미 다른 `relay.py`가 락을 쥐고 있으면 `relay.log`에 `relay.py already running (pid=...); exiting duplicate instance`를 남기고, Discord 연결·DBOS 시작·백그라운드 작업을 하기 전에 종료 코드 0으로 끝나요. 프로세스가 끝나면 락은 자동으로 풀려요. `relay.lock`은 `.gitignore`의 `*.lock` 규칙으로 커밋되지 않아요.
+- **경로와 무관한 프로세스 확인:** `watchdog.sh`와 `start.sh`는 `relay.py`와 `api_server.py`를 `(^|/)venv/bin/python3? ([^ ]*/)?relay\.py([[:space:]]|$)` 같은 패턴으로 찾아요. 그래서 상대 경로로 띄웠든 절대 경로(`/workspace/discord-relay/venv/bin/python relay.py`)로 띄웠든 실행 중인 프로세스를 알아봐요. 이전에는 `api_server.py`를 상대 경로로 띄운 경우에도 워치독이 30초마다 새로 띄우려다 포트 8093 바인딩 실패를 `api_server.log`에 남겼어요. 워치독이 새로 띄울 때는 이전처럼 `/workspace/discord-relay/venv/bin/python relay.py`를 써요.
+- **테스트:** `test_relay_lock.py`(4개)가 첫 락 획득과 PID 기록, 다른 프로세스가 락을 쥔 동안의 거부, 락 해제 뒤 재획득을 확인해요.
+
 ### Cloudflare Tunnel 상태 점검 (2026-12-21)
 `cloudflared` 프로세스는 살아 있는데 엣지 연결이 끊겨 공개 주소가 `530`(오류 1033)을 돌려주는 경우가 있어요. 프로세스 존재만 보는 확인으로는 이런 상태를 되살릴 수 없어서, `watchdog.sh`가 30초 주기마다 터널 상태도 점검해요.
 - **점검 조건:** `cloudflared`가 설정되어 실행 중이고, 로컬 `http://127.0.0.1:8093/health`가 200일 때만 공개 `https://speedwagon.catswords.net/health`를 확인해요(`curl`, 최대 8초). 로컬 API 서버가 재시작 중이거나 꺼져 있으면 터널 탓으로 보지 않고 건너뛰며, 연속 실패 횟수를 0으로 되돌려요.
@@ -106,6 +112,7 @@ tail -f relay.log
 | `test_serpapi_search.py` (프로젝트 루트) | 복수의 검색엔진 failover: 결과 정규화와 캐시, 429·할당량 오류 뒤 15분 쿨다운, 500·시간 초과·깨진 JSON·키 없음에서 무시, 키 노출 없음, fallback·merge 모드, 키 파일 0600과 저장소 갱신, 리서치 워커의 `SERPAPI` 환경 변수 제거 (8개, 임시 폴더, 네트워크·모델·디스코드 호출 없음) |
 | `test_user_urls.py` (프로젝트 루트) | 사용자가 적은 URL: 추출·끝 문장부호 정리, 내부·사설 주소와 Discord CDN 제외, 저장과 기존 제목 유지, Discord 로컬 답변·API 재활용 |
 | `test_d1_r2_cache.py` (프로젝트 루트) | D1·R2 동기화, 3단계 캐시, 콜드스타트 복원, R2 페이지 온디맨드 받기와 로컬 캐시 상한 (6개, 모의 D1·R2, 외부 네트워크 호출 없음) |
+| `test_relay_lock.py` (프로젝트 루트) | `relay.py` 단일 인스턴스 락: 첫 획득과 PID 기록, 다른 프로세스가 락을 쥔 동안 거부, 해제 뒤 재획득 (4개, 임시 디렉터리, 디스코드 연결 없음) |
 
 작업 유형 평가에는 실제 메시지에 사람이 정답을 단 데이터셋을 써요(규칙 방식 78% → 작업 유형 모델+강한 규칙 방식 96%, 총 127건. 실제 작업 요청을 리서치로 잘못 보낸 건 44건 중 9건 → 1건).
 
@@ -215,6 +222,7 @@ Git으로 옮기기 전의 백업 번호로 남긴 변경은 코드 저장소를
 | 2026-12-21 · Cloudflare Tunnel 상태 점검 | `watchdog.sh`가 30초마다, `cloudflared`가 실행 중이고 로컬 `127.0.0.1:8093/health`가 200일 때만 공개 `/health`를 확인해요. 연속 2회 실패하고 마지막 재시작 뒤 120초 이상 지났을 때만 멈춘 `cloudflared`를 SIGTERM(필요하면 SIGKILL)으로 끝내고 같은 명령으로 다시 띄우며, `watchdog.log`에 기록해요 |
 | 2026-12-21 · 사용자가 적은 URL 저장·재활용 | 메시지 본문에 직접 적은 공개 `http(s)` URL을 `search_store.extract_user_urls()`(메시지당 최대 3개, Discord 첨부 CDN·내부 이름·사설·루프백·링크로컬·예약 IP·인증정보 포함 URL 등을 DNS 없이 제외)로 골라 `record_user_urls()`로 `results` 표에 저장하고 백그라운드 페이지 변환을 깨움. 실제 수집 때는 `page_markdown`이 리다이렉트마다 DNS로 공개 주소인지 다시 확인함. Discord 로컬 답변(`local_first.py`)은 기존 미리 처리 한도 안에서 먼저 변환하고, API(`api_server.py`)는 기다리지 않고 백그라운드 변환에 맡기며 로그에 `user_urls` 개수를 남김. 두 경로 모두 저장된 기록을 검색 결과 앞에 합쳐 이미 변환된 페이지를 바로 씀. 테스트 `test_user_urls.py` |
 | 2026-12-21 · Cloudflare D1·R2 영구 저장, 3단계 캐시, 콜드스타트 복원 | 새 모듈 `d1_search_store.py`(D1 `speedwagon-search`의 `queries`·`results`·`qr`·`pages`·`chunks`)와 `r2_pages.py`(R2 `search-pages/`의 변환 Markdown)를 추가함. 로컬 쓰기는 먼저 끝내고 백그라운드에서 D1·R2에 반영하며(fail-open), L1 메모리 토큰 인덱스와 `relevant()` LRU(64건·60초), L2 로컬 SQLite와 온디맨드 `pages/*.md`(200 MB / 2,000개 상한), L3 D1·R2의 3단계 캐시를 둠. `start.sh`·relay·`api_server.py` 기동과 첫 조회 때 로컬이 비어 있으면 D1에서 자동 복원함. 리서치 노트는 `kb.py` 지문 캐시(`mtime_ns`·크기), 빈 `knowledge/`의 R2 자동 복원, 노트 쓰기 뒤 `schedule_push()` 백그라운드 올리기를 추가함. relay는 300초마다 D1, 900초마다 노트를 동기화함. `GateConfig`의 유효한 설정 키는 12개가 더해져 266개가 됨. 테스트 `test_d1_r2_cache.py` 6개. 롤백: `d1_search_enabled`·`r2_pages_enabled`를 false로 |
+| 2026-12-21 · relay 중복 실행 방지 | `relay.py`가 시작할 때 `relay.lock`에 배타적 `flock`을 걸고 끝날 때까지 유지함. 이미 실행 중인 `relay.py`가 있으면 `relay.py already running (pid=...); exiting duplicate instance`를 남기고 Discord 연결 전에 종료 코드 0으로 끝남. `watchdog.sh`·`start.sh`의 `relay.py`·`api_server.py` 프로세스 확인을 상대 경로와 절대 경로 모두 알아보는 패턴으로 바꿈. 테스트 `test_relay_lock.py` 4개 |
 
 ### 최근 변경 설명
 한 질문이 리서치 대기열에 들어간 뒤 질문자가 멘션만으로 답장하면, 예전에는 "맥락 필요"로 에이전트에 넘어가 답이 나가고, 곧이어 리서치 후속 답변도 올라가 **같은 질문에 두 번** 답했어요. 지금은 (1) 멘션만 있는 답장을 "다시 답변해줘"처럼 취급해 답장 대상을 질문으로 삼아 같은 경로·같은 대기열 항목으로 합치고, (2) 후속 답변과 에이전트로 넘기기 전에 봇이 이미 답했는지 확인해 건너뛰어요.
