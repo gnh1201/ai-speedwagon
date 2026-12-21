@@ -101,7 +101,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 `local_first.py`가 로컬 답변의 근거를 모아요: 가장 맞는 노트 발췌(900자), Perplexity Search API와 보조 검색(복수의 검색엔진 failover) 결과(FrogNano-4B-2609가 쓴 검색어 최대 3개, `search-store/`에 저장·캐시), 상위 결과 페이지를 MarkItDown으로 변환한 구절(답변 전에 상위 3개를 최대 9초까지 미리 처리). 2026-12-21부터 메시지 본문에 직접 적은 공개 `http(s)` URL도 `search_store.extract_user_urls()`·`record_user_urls()`로 저장해 미리 처리 대상과 근거 앞쪽에 넣고, 이미 변환된 페이지가 있으면 바로 본문을 써요(안전 규칙은 [knowledge-and-research](knowledge-and-research.md)). 그다음 `kb_answer.try_answer`를 불러 Gemma 4 12B IT가 답을 쓰고 규칙 검사와 판정을 거쳐요. `page_markdown.py`의 대기 중 페이지 변환은 DBOS 큐가 별도 프로세스로 실행하고, 답변을 만드는 동안에는 멈춰요(`search-store/answer.busy`). 자세한 내용은 [knowledge-and-research](knowledge-and-research.md).
 
 ### Gemma 4 12B IT 바쁨 대응과 예비 답변 (2026-12-21)
-새 모듈 `gemma_busy_followup.py`는 Discord 직접 호출에서 Gemma 4 12B IT가 바쁠 때 FrogNano-4B-2609의 빠른 선답변과, Gemma가 한가해진 뒤의 후속 답변을 맡아요. 새 모듈 `frognano_preliminary_ack.py`는 리서치 대기열(QUEUE)이나 프론티어 쪽(FORWARD)으로 넘기기 전에 다는 확인 답글을 FrogNano-4B-2609의 예비 답변으로 바꾸고, 올린 예비 답변 ID를 `preliminary_acks.json`에 기록해요. 동작과 설정은 [message-flow](message-flow.md)의 "6단계" 절을 보세요.
+새 모듈 `gemma_busy_followup.py`는 Discord 직접 호출에서 Gemma 4 12B IT가 바쁠 때 FrogNano-4B-2609의 빠른 선답변과, Gemma가 한가해진 뒤의 후속 답변을 맡아요. 새 모듈 `frognano_preliminary_ack.py`는 리서치 대기열(QUEUE)이나 프론티어 쪽(FORWARD)으로 넘기기 전에 다는 확인 답글을 FrogNano-4B-2609의 예비 답변으로 바꾸고, 올린 예비 답변 ID를 `preliminary_acks.json`에 기록해요. 영어 메시지에는 영어 지침으로 영어 예비 답변을 써요(2026-12-21부터). 동작과 설정은 [message-flow](message-flow.md)의 "6단계" 절을 보세요.
 
 ### 외부 API (Perplexity, 복수의 검색엔진 failover)
 - **Search API** (`search_store.py`): 로컬 우선 답변의 검색 결과. 시간·일 단위 요청 한도와 캐시가 있어요.
