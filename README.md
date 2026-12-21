@@ -55,6 +55,8 @@ flowchart LR
   R -->|노트로 후속 답변| P
   F[FrogNano-4B-2609 :8091] <--> G
   M[Gemma 4 12B IT :8092] <--> G
+  T[Hy-MT3-1.8B :8094] <--> SS
+  T <--> K
   G <--> PS[Perplexity Search API]
   G <-.-> SA[복수의 검색엔진<br/>failover]
   G -->|판정| PD[Perplexity Decisions API]
@@ -92,6 +94,7 @@ flowchart LR
 - **페이지 본문:** 저장된 검색 결과의 페이지를 백그라운드에서 받아 MarkItDown으로 Markdown 변환·축적하고, 로컬 답변과 리서치 작업이 그 본문 단락을 써요.
 - **로컬 우선:** 작업 요청만 루틴이 답하고, 나머지는 Gemma 4 12B IT가 노트 + Perplexity Search API 결과(축적 저장소)로 답해요.
 - **영속 백그라운드 파이프라인은 DBOS:** 2026-12-20부터 리서치 대기열의 트리거·후속 답변·타임아웃 전달, 코드 요청의 로컬 대체, 페이지 본문 변환은 relay와 같은 이벤트 루프에서 도는 DBOS 3.9.0(SQLite 모드)의 영속 큐로 실행돼요. relay가 재시작되면 끝난 단계(예: Gemma 4 12B IT 후속 답변 생성)는 저장된 결과를 다시 쓰고, 중복 전송은 별도 장부(`dbos_delivered.sqlite`)로 막아요. 실시간 수신·게이트, llama.cpp 직접 호출, 분리 실행 프로세스와 워치독은 그대로 둬요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "영속 백그라운드 파이프라인" 절을 보세요.
+- **한국어·영어 외 축적 자료 자동 영어 번역 (Hy-MT3-1.8B :8094, 2026-12-21):** 웹 페이지 아카이브(`page_markdown.py`·`r2_pages.py`), 검색 결과 캐시(`search_store.py`·`d1_search_store.py`), 지식 노트(`r2_notes.py`)를 저장할 때 본문이 한국어·영어가 아닌 언어(일본어·중국어·유럽어 등)로 판별되면 `mt_translate.py`가 로컬 번역 서버(`Hy-MT3-1.8B`, `Hy-MT3-1.8B-1.25bit.gguf`, `127.0.0.1:8094`)로 영어로 번역해 저장해요(코드 블록·URL 보존, YAML 프론트매터에 `orig_lang`·`translated_to: en` 기록). 한국어·영어 자료는 번역 서버를 호출하지 않고, 번역 서버가 내려가 있거나 실패하면 원문을 그대로 저장해요(fail-open).
 - **llama.cpp는 welsonjs 버전으로 고정:** 2026-12-21부터 로컬 모델 서버(FrogNano-4B-2609 :8091, Gemma 4 12B IT :8092)는 `gnh1201/welsonjs` `native/llamacpp` **`b9871.390c307.2`**(커밋 `390c307752ab78fd8189f359d6954c9ba1be74af`, `STQ1_0`용 `0001-stq1_0.patch` 포함)로 빌드한 `llama-server`로 돌아요. 앞으로도 이 welsonjs 버전을 유지하고 다른 llama.cpp 버전으로 바꾸지 않아요. 자세한 내용은 [아키텍처](docs/architecture.md#로컬-모델-서버-llamacpp)와 [운영](docs/operations.md#시작과-중지)에 있어요.
 - **설정 스키마는 msgspec:** 2026-12-20부터 `gate_config.json`은 msgspec 0.23.0 구조체(`schemas.py`)로 읽는 시점에 검증해요. 키 이름 오타, 타입 오류, 깨진 JSON이 있으면 오류를 기록하고 마지막으로 정상 읽은 설정을 유지해요. 같은 모듈이 DBOS 워크플로 페이로드와 JSONL 대기열 레코드도 검증해요. 자세한 내용은 [docs/architecture.md](docs/architecture.md)의 "설정·페이로드 스키마 검증" 절을 보세요.
 - **연구 노트는 객체 저장소와 맞춰요:** 로컬 `knowledge/`는 BM25 검색용 디스크 캐시로 두고, `r2_notes.py`가 S3 호환 객체 저장소(Cloudflare R2)의 `knowledge/` 접두사와 노트를 맞춰요. relay는 기동 때 게이트웨이 준비를 기다리지 않고 백그라운드로 받아 오고, 리서치 작업은 실행 전에 받고 끝난 뒤 올려요. 저장소에 닿지 않아도 relay·검색·리서치는 멈추지 않아요. 자세한 내용은 [docs/knowledge-and-research.md](docs/knowledge-and-research.md)의 "객체 저장소 동기화" 절을 보세요.
