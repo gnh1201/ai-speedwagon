@@ -57,6 +57,7 @@ discord-relay/                  # project layout (relative paths)
 local-llm/
 ├─ run-llama.sh                 # starts the FrogNano-4B-2609 server (called by the watchdog)
 ├─ run-gemma.sh                 # starts the Gemma 4 12B IT server
+├─ llamacpp/linux-x64/llama-welsonjs-b9871.390c307.2/  # pinned welsonjs llama-server (b9871.390c307.2)
 └─ models/                      # GGUF model files
 ```
 
@@ -78,6 +79,7 @@ A discord.py gateway client (intents: guilds, guild_messages, message_content, d
 It rereads `gate_config.json` when its mtime changes (no restart needed). For the decision stages, see [message-flow](message-flow.en.md).
 
 ### Local model servers (llama.cpp)
+- **Pinned llama.cpp version (2026-12-21):** Both servers (:8091 FrogNano-4B-2609, :8092 Gemma 4 12B IT) run the `llama-server` built from `gnh1201/welsonjs`, `native/llamacpp`, version **`b9871.390c307.2`** (commit `390c307752ab78fd8189f359d6954c9ba1be74af`, including `0001-stq1_0.patch` for the `STQ1_0` quantization; patches `0001-stq1_0`, `0002-bitnet-i2s`, `0003-windows-build`, `0004-embeddinggemma2`, `0005-spark2_5` applied). The binary is `/workspace/local-llm/llamacpp/linux-x64/llama-welsonjs-b9871.390c307.2/llama-server`, and `run-llama.sh` and `run-gemma.sh` point to it. It is built with `native/llamacpp/build-llamacpp.sh`. Before this, the upstream llama.cpp build `llama-b13545` (commit `681ace6c6`) was used. **From now on llama.cpp stays on this welsonjs version (`b9871.390c307.2`); do not switch to upstream releases or any other llama.cpp version.** If the version ever has to change, change it only to a welsonjs version chosen by the owner and update the version stated in this document at the same time.
 | Server | Port | Model | Purpose |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | Fast decisions. Output constrained by a grammar, thinking mode off |

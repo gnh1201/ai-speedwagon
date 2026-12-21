@@ -57,6 +57,7 @@ discord-relay/                  # 프로젝트 레이아웃 (상대 경로)
 local-llm/
 ├─ run-llama.sh                 # FrogNano-4B-2609 서버 기동 (watchdog이 호출)
 ├─ run-gemma.sh                 # Gemma 4 12B IT 서버 기동
+├─ llamacpp/linux-x64/llama-welsonjs-b9871.390c307.2/  # 고정된 welsonjs llama-server (b9871.390c307.2)
 └─ models/                      # GGUF 모델 파일
 ```
 
@@ -78,6 +79,7 @@ discord.py 게이트웨이 클라이언트예요(권한 intent: guilds, guild_me
 설정은 `gate_config.json`을 mtime으로 다시 읽어요(재시작 불필요). 판단 단계는 [message-flow](message-flow.md) 참고.
 
 ### 로컬 모델 서버 (llama.cpp)
+- **llama.cpp 버전 고정 (2026-12-21):** 두 서버(:8091 FrogNano-4B-2609, :8092 Gemma 4 12B IT)는 `gnh1201/welsonjs` 저장소 `native/llamacpp`의 **`b9871.390c307.2`** 버전(커밋 `390c307752ab78fd8189f359d6954c9ba1be74af`, `STQ1_0` 양자화를 위한 `0001-stq1_0.patch` 포함, 패치 `0001-stq1_0`·`0002-bitnet-i2s`·`0003-windows-build`·`0004-embeddinggemma2`·`0005-spark2_5` 적용)으로 빌드한 `llama-server`로 실행해요. 실행 파일은 `/workspace/local-llm/llamacpp/linux-x64/llama-welsonjs-b9871.390c307.2/llama-server`이고, `run-llama.sh`와 `run-gemma.sh`가 이 경로를 가리켜요. 빌드는 `native/llamacpp/build-llamacpp.sh`로 해요. 이전에는 공식 llama.cpp 빌드 `llama-b13545`(커밋 `681ace6c6`)를 썼어요. **앞으로도 llama.cpp는 이 welsonjs 버전(`b9871.390c307.2`)만 쓰고, 공식 릴리스나 다른 버전의 llama.cpp로 바꾸지 않아요.** 버전을 바꿔야 하면 소유자가 정한 welsonjs 버전으로만 바꾸고 이 문서의 버전 표기도 함께 고쳐요.
 | 서버 | 포트 | 모델 | 용도 |
 |---|---|---|---|
 | FrogNano-4B-2609 | 127.0.0.1:8091 | FrogNano-4B-2609, Q4_K_M (`frognano-4b-2609-q4_k_m.gguf`) | 빠른 판단. 문법(grammar)으로 출력 제한, 생각 모드 끔 |
