@@ -61,7 +61,7 @@ tail -f relay.log
 | `frontier/` | 풀 기록: `usage.json`(모델별 사용률·쿨다운), `dispatch-log.jsonl`(선택·건너뜀·대체 경로 이유), `local-fallback-queue.jsonl`(코드 요청 로컬 대체 큐), `routine-state.json`(마지막 루틴 전달 결과), `logs/`(실행별 전체 출력) |
 | `reply-origin.json` | 사용자 메시지를 프론티어 쪽이 답했는지 로컬이 답했는지와 코드 요청 여부의 기록(최대 300건, 후속 상속용). 본문은 저장하지 않아요 |
 | `usage_notice.log`, `keepawake.log` | 안내 스크립트, 기기 정지 감지 |
-| `api_server.log` | Chat Completions 호환 HTTP API 요청 기록: `POST /v1/chat/completions`의 모델, 스트리밍 여부, 상태, `speedwagon` 라우팅(`route=gemma`, `route=frognano_title(rule)`·`route=frognano_title(frognano)`), 검색 판단 값, 누적 검색 결과·저장 페이지 사용량(`stored_hits`, `pages_used`), `<think>` 상태(`think=yes(Nc)`·`think=unclosed(Nc)`·`think=no`·`think=skip`), 걸린 시간. 모델 목록·단건 조회(`GET /v1/models`, `/models`, `/v1/models/{id}`, `/models/{id}`)의 경로·상태 코드·모델 수·걸린 시간. 요청·응답 원문과 인증 키는 남기지 않아요 |
+| `api_server.log` | Chat Completions 호환 HTTP API 요청 기록: `POST /v1/chat/completions`의 모델, 스트리밍 여부, 상태, `speedwagon` 라우팅(`route=gemma`, `route=frognano_title(rule)`·`route=frognano_title(frognano)`), 검색 판단 값, 누적 검색 결과·저장 페이지 사용량(`stored_hits`, `pages_used`), 요청 의도 요약(`intent_hint_chars`, `intent_hint_why`), `<think>` 상태(`think=yes(Nc)`·`think=unclosed(Nc)`·`think=no`·`think=skip`), 걸린 시간. 모델 목록·단건 조회(`GET /v1/models`, `/models`, `/v1/models/{id}`, `/models/{id}`)의 경로·상태 코드·모델 수·걸린 시간. 요청·응답 원문과 인증 키는 남기지 않아요 |
 | 로컬 모델 로그 | 모델 서버별 로그와 keepalive 로그 |
 
 문제 추적은 보통 `gate-log.jsonl`에서 메시지 하나의 `reason`과 단계를 따라가면 돼요.
@@ -332,3 +332,4 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 - **단위 테스트:** `venv/bin/python -m unittest test_d1_r2_cache.py test_r2_notes.py -v` (모의 D1/R2 사용, 외부 네트워크 호출 없음).
 - **비밀 저장소 키:** R2는 기존 액세스 키·시크릿 키를 재사용하며, D1 런타임 동기화에는 클라우드 비밀 저장소의 `cloudflare-d1-api-token`(Account → D1 → Edit 권한)을 사용해요.
 - **운영 상태:** D1 런타임 동기화는 켜져 있고 연결이 확인됐어요. `d1_search_store.py status`는 `cloudflare-d1-api-token`으로 인증하고, 로컬과 D1의 5개 테이블 건수가 같아요.
+| 2026-12-21 · API 일반 답변의 요청 의도 판단과 Discord 경로 맞춤 | 자동 제목 요청이 아닌 일반 `speedwagon` 답변 요청에서 FrogNano-4B-2609(`request_intent.py`)가 요청 의도를 한 문장으로 요약해 마지막 사용자 메시지에 참고 블록으로 붙임(자동 제목·단순 인사·계산·`frognano_intent_to_gemma` 끔은 건너뜀, fail-open). Discord 경로와 맞춰 시스템 메시지에 정체성 가드 지시와 오늘 날짜를 넣고, 답변 전에 `page_markdown.prefetch()`로 상위 페이지를 미리 변환함 |
