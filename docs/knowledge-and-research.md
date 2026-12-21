@@ -106,6 +106,7 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
 - **정리:** HTML에서 내비게이션·헤더·푸터·사이드바·폼·스크립트·쿠키/동의/메뉴/공유 같은 블록을 먼저 걷어 내고, MarkItDown이 바꾼 뒤 이미지와 링크 주소를 지우고 빈 줄을 줄여요. 본문은 4만 자까지 저장해요.
 - **저장 위치:** `search-store/pages/<sha1(URL)>.md`(머리말: url, title, fetched_at KST, source_query, status, content_type, chars, truncated + 본문). `store.sqlite3`의 `pages`(URL당 한 줄: 상태, 제목, 파일 경로, 시도 횟수, 다음 시도 시각, 요약 600자)와 `chunks`(약 520자 단락과 단어 집합)에 이어져요. URL 기준 중복 없음. 변환된 페이지는 14일이 지났고 더 새로운 검색에서 다시 나왔을 때만 다시 받아요.
 - **로컬 답변:** Gemma 4 12B IT 프롬프트의 검색 블록이 API 발췌 대신 질문과 가장 잘 맞는 본문 단락을 써요(질문과 FrogNano-4B-2609 검색어 둘로 따로 점수를 매겨 한국어 질문이 영어 페이지에도 맞아요). 이번 검색 결과에 없지만 질문과 잘 맞는 저장 페이지는 본문이 없는 결과를 대신해 최대 2개까지 들어와요. 블록 크기는 예전 발췌 블록과 같은 1200자라서 프롬프트가 길어지지 않아요(같은 질문 측정: 발췌 31.9–32.4초, 본문 30.4–30.5초). 페이지 내용은 신뢰할 수 없는 외부 텍스트로 표시해요.
+- **API 답변:** Chat Completions 호환 API의 `speedwagon` 요청도 같은 저장소를 써요. 누적 검색 결과(`search_store.relevant()`) 중 질문과 주제가 맞는 것을 합치고, 저장된 페이지 본문 단락(`page_markdown.context_block()`)으로 요약을 바꿔요. 검색을 하지 않기로 한 질문도 주제가 맞는 저장 페이지가 있으면 참고해요. 자세한 내용은 [architecture](architecture.md)의 `speedwagon` 웹 검색 항목에 있어요.
 - **리서치 작업용 명령(API 호출 없음):**
   `cd /workspace/discord-relay && venv/bin/python search_store.py pages "키워드" -n 5` (제목, URL, 받은 시각, 맞는 단락; `--chars 600 --days 30 --per-page 2`),
   `venv/bin/python search_store.py page <URL 또는 해시 앞부분>` (한 페이지 전문, `--max-chars`),
