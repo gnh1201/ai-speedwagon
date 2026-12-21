@@ -11,7 +11,7 @@ The core idea is **separation of roles**.
 
 | Role | Handled by | What it does |
 |---|---|---|
-| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, name calls, interjection decisions, whether research is needed |
+| Fast decisions | Small local model **FrogNano-4B-2609 (Q4_K_M)** | Message classification (SOCIAL/TECH/HARD), work type (WORK/RESEARCH) together with 0–3 search queries, request intent detection (one-sentence summary), name calls, interjection decisions, whether research is needed, automatic API conversation title generation |
 | Answer writing | Local model **Gemma 4 12B IT** (QAT Q4_0) | Short answers from notes + search results (with an intent check), greeting / small-talk / knowledge-list replies and their reviews, and the fallback for the answer judge |
 | Answer judge · search | **Perplexity Decisions API** (`pplx-decider-v1.3`), **Perplexity Search API** | Judges note and search answers PASS/FAIL (about 0.3 s) and supplies search results for local answers (backed up by multi-search-engine failover). Only search queries and the excerpt, question and answer for the judge leave the box |
 | Work | Whichever of the three **supplementary frontier models** on this server has headroom; fallback: the **agent system** built on a frontier model (answer routine) | Tasks that need tools, PRs that modify repos, questions the local models couldn't answer |
@@ -62,7 +62,7 @@ flowchart LR
 ## Message flow in brief
 
 1. relay receives a Discord message and detects its **signals** (mention/reply, name call, technical question, …).
-2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type (+ search queries) → local-first answer by Gemma 4 12B IT (best note + Perplexity Search API results, intent check) → judge (Perplexity Decisions API).
+2. Before any agent is woken, **gate** looks at the message first. The order is: rules → identity guard → FrogNano-4B-2609 classification → FrogNano-4B-2609 work type (+ search queries) & request intent detection → local-first answer by Gemma 4 12B IT (best note + Perplexity Search API results, applying the detected intent) → judge (Perplexity Decisions API).
 3. The result is one of **LOCAL** (a local model answers right away), **QUEUE** (research first, then a local model answers), **FORWARD** (pass to the agent) or **SKIP** (do nothing).
 4. Research jobs of the supplementary frontier model on this server (signal runs and 45-minute refresh runs) do the research and build it into knowledge notes. When it finishes, relay posts a follow-up answer to the original question from those notes.
 

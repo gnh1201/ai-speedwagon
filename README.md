@@ -12,7 +12,7 @@ Documentation of how the Technical Speedwagon Discord bot is put together today.
 
 | 역할 | 맡는 쪽 | 하는 일 |
 |---|---|---|
-| 빠른 판단 | 로컬 소형 모델 **FrogNano-4B-2609 (Q4_K_M)** | 메시지 분류(SOCIAL/TECH/HARD), 작업 유형(WORK/RESEARCH)과 검색어 0–3개, 이름 호출, 끼어들기 판단, 리서치 필요 여부 |
+| 빠른 판단 | 로컬 소형 모델 **FrogNano-4B-2609 (Q4_K_M)** | 메시지 분류(SOCIAL/TECH/HARD), 작업 유형(WORK/RESEARCH)과 검색어 0–3개, 요청 의도 판단(한 문장 요약), 이름 호출, 끼어들기 판단, 리서치 필요 여부, API 대화 제목 자동 생성 |
 | 답변 작성 | 로컬 모델 **Gemma 4 12B IT** (QAT Q4_0) | 노트·검색 결과 기반 짧은 답변(의도 확인 포함), 인사·잡담·지식 목록 답변과 그 검수, 답변 판정의 대체 수단 |
 | 답변 판정·검색 | **Perplexity Decisions API**(`pplx-decider-v1.3`), **Perplexity Search API** | 노트·검색 답변을 PASS/FAIL로 판정(약 0.3초), 로컬 답변의 검색 결과 제공(복수의 검색엔진 failover로 보완). 밖으로 나가는 텍스트는 검색어와 판정용 발췌·질문·답변뿐이에요 |
 | 작업 | 이 서버의 **보조 프론티어 모델** 세 개 중 여유 있는 쪽, 대체 경로는 프론티어 모델 기반 **에이전트 시스템** (답변 루틴) | 도구가 필요한 작업, 레포 수정 PR, 로컬로 답하지 못한 질문 |
@@ -63,7 +63,7 @@ flowchart LR
 ## 메시지 흐름 요약 / Message flow in brief
 
 1. relay가 디스코드 메시지를 받아 **신호**(멘션/답장, 이름 호출, 끼어들기 …)를 판정해요. 봇을 부르지 않은 메시지에 끼어들지는 FrogNano-4B-2609가 정하고, 모델이 실패하거나 직접 호출을 처리 중이면 조용히 넘어가요. 질문과 멘션을 나눠 보내도 답은 한 번만 나가요.
-2. 에이전트를 깨우기 전에 **gate**가 먼저 봐요. 규칙 → 정체성 가드 → FrogNano-4B-2609 분류 → FrogNano-4B-2609 작업 유형(+검색어) → Gemma 4 12B IT 로컬 우선 답변(가장 맞는 노트 + Perplexity Search API 결과, 의도 확인) → 판정(Perplexity Decisions API) 순서예요.
+2. 에이전트를 깨우기 전에 **gate**가 먼저 봐요. 규칙 → 정체성 가드 → FrogNano-4B-2609 분류 → FrogNano-4B-2609 작업 유형(+검색어)·요청 의도 판단 → Gemma 4 12B IT 로컬 우선 답변(가장 맞는 노트 + Perplexity Search API 결과, 파악한 의도 반영) → 판정(Perplexity Decisions API) 순서예요.
 3. 결과는 **LOCAL**(로컬 모델이 바로 답), **QUEUE**(리서치 후 로컬 모델이 이어서 답), **FORWARD**(에이전트에게 전달), **SKIP**(아무것도 안 함) 중 하나예요.
 4. 리서치는 이 서버의 보조 프론티어 모델 작업(신호 실행, 45분 갱신 실행)이 지식 노트로 쌓고, 끝나면 relay가 그 노트로 원래 질문에 후속 답변을 달아요.
 
