@@ -138,3 +138,16 @@ Search API 결과는 URL과 짧은 발췌 위주라서, 저장된 결과의 페�
 - **노트는 출발점:** 루틴은 조사하기 전에 노트 목록(INDEX.md)과 관련 노트를 먼저 읽고 읽을 때마다 research-log.md에 기록해요. 다만 노트만 보고 답하지 않고, 웹에서 여러 번 새로 검색해 1차 출처를 확인하고 답해요.
 - **노트 기록은 선택:** 조사 결과가 오래 쓸 만한 기술 내용이면 루틴이 기존 노트 규칙(출처와 날짜, INDEX.md 갱신)에 따라 노트를 쓰거나 고치고 research-log.md에 한 줄 남길 수 있어요. 필수는 아니라서 건너뛸 수 있어요.
 - **정기 리서치:** 45분마다 도는 정기 리서치가 최근 대화를 다시 보면서 같은 주제를 따로 조사해 노트에 쌓을 수도 있어요. 이때는 루틴이 조사한 결과를 그대로 저장하는 것이 아니라 새로 조사한 결과예요.
+
+
+## Cloudflare D1·R2 영구 저장, 3단계 캐시 및 즉시 복원 (2026-12-21)
+
+로컬 디스크가 비어 있는 상태에서 시스템을 복원하더라도 누적 검색 결과·변환 페이지·리서치 노트를 바로 활용할 수 있도록 3단계 하이브리드 캐시 구조를 적용했어요.
+
+- **저장소 역할 분담**
+  - **L1(인메모리 캐시):** `search_store.py`는 토큰화된 `results` 인덱스와 최근 `relevant()` 질의 결과(최대 64건, TTL 60초)를 메모리에 보관해요. `page_markdown.py`는 `pages(status='ok')`와 조인된 `chunks` 토큰 인덱스를 캐시하고, `kb.py`는 `(디렉터리, 파일명, mtime_ns, 크기)` 지문 기반으로 파싱된 리서치 노트 인덱스를 캐시해요. 로컬 SQLite(`store.sqlite3` 및 `-wal` 파일) 지문과 세대 카운터가 바뀌면 즉시 무효화돼요.
+  - **L2(로컬 디스크 캐시):** `search-store/store.sqlite3`(증분 동기화 기준 `updated_ts`·`sync_meta`), `search-store/pages/*.md`(온디맨드 캐시, 기본 상한 200 MB / 2,000개 LRU 정리 — SQLite/D1 행은 유지), `knowledge/*.md`.
+  - **L3(원격 영구 원본):** Cloudflare D1(`speedwagon-search` DB — `queries`, `results`, `qr`, `pages`, `chunks` 5개 테이블)과 Cloudflare R2(`search-pages/<url_hash>.md` 및 `knowledge/*.md`).
+- **쓰기 경로(Write-through, Fail-open):** 로컬 SQLite·마크다운 파일에 먼저 기록해 응답 지연을 막고, 백그라운드에서 D1(바인드 파라미터 100개 제한을 지키는 다중 행 배치 업서트)과 R2(ETag/MD5 비교로 중복 전송 생략)에 비동기 반영해요. 원격 장애 시에는 `dirty` 플래그만 남기고 다음 주기(`d1_sync_interval_s`, 기본 300초; 리서치 노트 900초)에 재시도해요.
+- **콜드스타트 즉시 복원:** `start.sh`·`relay.py`·`api_server.py` 기동 시와 `search_store.relevant()`·`page_markdown.page_passages()`·`kb._load()` 첫 호출 시 로컬 데이터가 비어 있으면 단일 실행 락과 실패 쿨다운(60초) 보호 아래 D1·R2에서 자동으로 복원해요. `.md` 원문은 기동 시 일괄 다운로드하지 않고 `page_markdown.read_page()` 호출 시에만 R2에서 온디맨드로 받아 로컬 캐시에 저장해요.
+- **인증·보안:** R2 키와 D1 API 토큰(`cloudflare-d1-api-token`)은 클라우드 비밀 저장소에서 메모리로만 읽으며 로그·문서·저장소에 남기지 않아요.

@@ -308,3 +308,13 @@ When the box restarts, system paths outside the work folder are reset and the re
 - **Swap file:** if `/swapfile` (8 GiB) is not active, it creates and enables it. This environment does not enable swap from `/etc/fstab` automatically at boot, and a restart can reset the root filesystem, so it is checked every time. When enabling it, `vm.swappiness` is lowered to 10 so the local models are not swapped out unnecessarily, and the entry is also added to `/etc/fstab`. This reduces out-of-memory problems on the 16 GB machine while the two local models and the multimodal projector are loaded together.
 - **Knowledge notes folder:** creates `knowledge/` if it is missing. If the folder is empty, relay pulls notes from object storage on startup.
 - **Records:** each restore leaves an `ensure-env:` line in `watchdog.log`.
+
+
+## Remote search, page and note sync / restore (D1 + R2, 2026-12-21)
+
+- **CLI status and manual sync:**
+  - `venv/bin/python d1_search_store.py status|push [--full]|pull [--full]|sync|bootstrap`
+  - `venv/bin/python r2_pages.py status|push|pull|sync`
+  - `venv/bin/python r2_notes.py status|pull|push|sync|bootstrap`
+- **Unit tests:** `venv/bin/python -m unittest test_d1_r2_cache.py test_r2_notes.py -v` (mocked D1/R2, offline).
+- **Secret store keys:** R2 reuses the existing access/secret keys; live D1 runtime sync reads `cloudflare-d1-api-token` (Account → D1 → Edit permission) from the cloud secret store.

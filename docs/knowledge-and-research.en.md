@@ -138,3 +138,16 @@ A deep research request skips the research queue and goes straight to the answer
 - **Notes are a starting point:** before researching, the routine reads the note index (INDEX.md) and the related notes, and logs each read in research-log.md. It does not answer from the notes alone, though; it runs several fresh web searches, checks primary sources and then answers.
 - **Writing notes is optional:** if the findings are durable and technical, the routine may write or update a note following the existing note conventions (sources and dates, updating INDEX.md) and append a line to research-log.md. This is not mandatory, so it may be skipped.
 - **Scheduled research:** the scheduled research that runs every 45 minutes looks back at recent conversations and may investigate the same topic separately and add it to the notes. That is a fresh investigation, not a copy of what the routine found.
+
+
+## Cloudflare D1 + R2 durable storage, 3-tier cache and instant restore (2026-12-21)
+
+A 3-tier hybrid cache keeps accumulated search results, converted Markdown pages and research notes immediately usable even after a cold start with an empty local disk.
+
+- **Storage tiers**
+  - **L1 (in-memory cache):** `search_store.py` caches the tokenized `results` index and a bounded `relevant()` query LRU (64 entries, 60 s TTL). `page_markdown.py` caches tokenized `chunks` joined with `pages(status='ok')`, and `kb.py` caches parsed research notes keyed by `(directory, filename, mtime_ns, size)`. Caches invalidate immediately whenever the SQLite file (`store.sqlite3` and `-wal`) fingerprint or generation counter changes.
+  - **L2 (local disk cache):** `search-store/store.sqlite3` (with `updated_ts` columns and `sync_meta` watermarks), `search-store/pages/*.md` (on-demand cache with LRU cap, default 200 MB / 2,000 files — evicts local files only, never SQLite/D1 rows), and `knowledge/*.md`.
+  - **L3 (remote source of truth):** Cloudflare D1 (`speedwagon-search` database — `queries`, `results`, `qr`, `pages`, `chunks`) and Cloudflare R2 (`search-pages/<url_hash>.md` and `knowledge/*.md`).
+- **Write-through (fail-open):** local writes complete on the fast path without blocking replies; background workers asynchronously upsert batches to D1 (sized to stay within D1's 100 bind-parameter limit per query) and upload Markdown files to R2 (skipping unchanged objects by ETag/MD5). On remote outages, local `dirty` state is preserved and retried on the periodic sync loop (`d1_sync_interval_s`, default 300 s; research notes every 900 s).
+- **Cold-start instant restore:** `start.sh`, `relay.py`, `api_server.py` and lazy hooks in `search_store.relevant()`, `page_markdown.page_passages()` and `kb._load()` automatically restore from D1 and R2 when local storage is empty, guarded by a single-flight lock and a 60 s failure cooldown. Full `.md` pages are not bulk-downloaded on boot; `page_markdown.read_page()` fetches them on demand from R2 and caches them locally.
+- **Credentials and safety:** R2 keys and the D1 API token (`cloudflare-d1-api-token`) are loaded into memory from the cloud secret store and are never logged or written to git.

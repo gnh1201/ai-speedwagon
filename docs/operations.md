@@ -308,3 +308,13 @@ FrogNano-4B-2609를 대신할 수 있는지 다른 로컬 소형 모델 두 개�
 - **스왑 파일:** `/swapfile`(8 GiB)이 켜져 있지 않으면 만들고 켜요. 이 환경은 부팅 때 `/etc/fstab`의 스왑을 자동으로 켜지 않고 재시작하면 루트 파일시스템이 초기화될 수 있어서, 이렇게 매번 확인해요. 켤 때 `vm.swappiness`를 10으로 낮춰 로컬 모델이 불필요하게 스왑되지 않게 하고, `/etc/fstab`에도 등록해요. 16 GB 메모리에서 로컬 모델 두 개와 멀티모달 프로젝터를 함께 올릴 때 메모리 부족을 줄여 줘요.
 - **지식 노트 폴더:** `knowledge/`가 없으면 만들어요. 폴더가 비어 있으면 relay 기동 때 객체 저장소에서 노트를 받아요.
 - **기록:** 복원할 때마다 `watchdog.log`에 `ensure-env:` 줄이 남아요.
+
+
+## 검색·페이지·노트 원격 동기화 및 복원 (D1·R2, 2026-12-21)
+
+- **CLI 점검·수동 동기화:**
+  - `venv/bin/python d1_search_store.py status|push [--full]|pull [--full]|sync|bootstrap`
+  - `venv/bin/python r2_pages.py status|push|pull|sync`
+  - `venv/bin/python r2_notes.py status|pull|push|sync|bootstrap`
+- **단위 테스트:** `venv/bin/python -m unittest test_d1_r2_cache.py test_r2_notes.py -v` (모의 D1/R2 사용, 외부 네트워크 호출 없음).
+- **비밀 저장소 키:** R2는 기존 액세스 키·시크릿 키를 재사용하며, D1 런타임 동기화에는 클라우드 비밀 저장소의 `cloudflare-d1-api-token`(Account → D1 → Edit 권한)을 사용해요.
